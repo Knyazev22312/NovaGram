@@ -115,12 +115,19 @@
     color: transparent;
     animation: shimmerText 3.2s linear infinite;
   }
+  .user-grad {
+    background-image: linear-gradient(90deg, #22d3ee, #8b5cf6, #22d3ee);
+    background-size: 200% 100%;
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent; -webkit-text-fill-color: transparent;
+    animation: shimmerText 3.5s linear infinite;
+  }
   .shimmer-bg {
     background-size: 300% 300% !important;
     animation: bgFlow 6s ease infinite;
   }
   @media (prefers-reduced-motion: reduce) {
-    .animate-aurora-a, .animate-aurora-b, .animate-pulse-glow, .animate-toast-in, .shimmer-text, .shimmer-bg, .heart-burst-anim, .sticker-pop, .craft-label, .perm-neon, .craft-fly, .craft-burst, .craft-twinkle, .craft-aura, .gift-float, .gift-shine, .dice-roll {
+    .animate-aurora-a, .animate-aurora-b, .animate-pulse-glow, .animate-toast-in, .shimmer-text, .shimmer-bg, .heart-burst-anim, .sticker-pop, .craft-label, .perm-neon, .craft-fly, .craft-burst, .craft-twinkle, .craft-aura, .gift-float, .gift-shine, .dice-roll, .user-grad {
       animation: none !important;
     }
   }
@@ -2301,6 +2308,209 @@ function HeaderGlow({ accent }) {
   );
 }
 
+/* ---------- serialisable badge (what other people see in the chat capsule) ---------- */
+function serializeFirstBadge(info, customBadges, accent) {
+  const r = buildBadgeCapsuleRows(info, customBadges, accent)[0];
+  if (!r) return null;
+  return { key: r.key, text: r.text, color: r.color, gradient: r.gradient || null, highlightWord: r.highlightWord || null, emoji: (r.badgeMeta && r.badgeMeta.emoji) || null };
+}
+function rowFromSerializedBadge(sb, accent) {
+  if (!sb || !sb.key) return null;
+  if (sb.key === "verified") return buildBadgeCapsuleRows({ verified: true, verifiedDescription: sb.text }, [], accent)[0] || null;
+  if (BADGE_TYPES.some((b) => b.id === sb.key)) return buildBadgeCapsuleRows({ badgeIds: [sb.key] }, [], accent)[0] || null;
+  const cid = String(sb.key).replace(/^c/, "");
+  return buildBadgeCapsuleRows({ customBadgeIds: [cid] }, [{ id: cid, color: sb.color, emoji: sb.emoji, label: sb.text }], accent)[0] || null;
+}
+
+/* ---------- extra usernames (admin): chips in the user's theme colour + a card with age and value in Gram ---------- */
+function ruPlural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+function createdAgoText(ts) {
+  const min = Math.floor(Math.max(0, Date.now() - ts) / 60000);
+  if (min < 1) return "только что";
+  if (min < 60) return min + " " + ruPlural(min, "минуту", "минуты", "минут") + " назад";
+  const h = Math.floor(min / 60);
+  if (h < 24) return h + " " + ruPlural(h, "час", "часа", "часов") + " назад";
+  const d = Math.floor(h / 24);
+  return d + " " + ruPlural(d, "день", "дня", "дней") + " назад";
+}
+function formatGram(v) {
+  const n = Number(v) || 0;
+  return (Math.round(n * 100) / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+function ExtraUsernameChips({ items, accent, onOpen, center }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className={"flex flex-wrap gap-1.5 " + (center ? "justify-center" : "")}>
+      {items.map((it) => (
+        <button key={it.name} onClick={() => onOpen(it)}
+          className="rounded-full px-3 py-1 text-xs font-semibold border hover:brightness-125 transition-all"
+          style={{ color: accent.c1, borderColor: accent.c1 + "66", backgroundColor: accent.c1 + "14" }}>
+          @{it.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+function ExtraUsernameCard({ item, accent, editable, onSaveValue, onDelete, onClose }) {
+  const [val, setVal] = useState(String(item.value || 0));
+  return (
+    <div className="absolute inset-0 z-50 flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.65)" }} onClick={onClose}>
+      <div className="w-full rounded-t-3xl border-t border-slate-800 bg-slate-900 px-5 pt-5 pb-7" onClick={(e) => e.stopPropagation()}>
+        <div className="w-10 h-1 rounded-full bg-slate-700 mx-auto mb-4" />
+        <p className="text-center text-2xl font-display font-semibold" style={{ color: accent.c1 }}>@{item.name}</p>
+        <p className="text-center text-xs text-slate-500 mt-1">Дополнительный юзернейм</p>
+        <div className="mt-5 rounded-2xl border border-slate-800 divide-y divide-slate-800" style={{ backgroundColor: "rgba(30,41,59,0.4)" }}>
+          <div className="flex items-center justify-between px-4 py-3">
+            <span className="text-sm text-slate-400">Создан</span>
+            <span className="text-sm text-white font-medium">{createdAgoText(item.createdAt)}</span>
+          </div>
+          <div className="flex items-center justify-between px-4 py-3">
+            <span className="text-sm text-slate-400">Ценность</span>
+            <span className="text-sm font-semibold" style={{ color: accent.c1 }}>{formatGram(item.value)} GRAM</span>
+          </div>
+        </div>
+        {editable && (
+          <div className="mt-4 flex gap-2">
+            <div className="flex-1 flex items-center rounded-xl px-3 border border-slate-700 bg-slate-800/60">
+              <input value={val} inputMode="decimal" onChange={(e) => setVal(e.target.value.replace(/[^0-9.]/g, "").slice(0, 12))}
+                className="w-full py-2.5 bg-transparent text-white outline-none text-sm" placeholder="0" />
+              <span className="text-xs text-slate-500 ml-1">GRAM</span>
+            </div>
+            <button onClick={() => { onSaveValue(Number(val) || 0); onClose(); }} className="px-4 rounded-xl text-sm font-semibold text-white" style={{ background: accentGradient(accent, 90) }}>Сохранить</button>
+          </div>
+        )}
+        {editable && (
+          <button onClick={() => { onDelete(); onClose(); }} className="w-full mt-3 py-2.5 rounded-xl text-sm text-rose-400 border border-rose-900/50 hover:bg-rose-950/30">Удалить юзернейм</button>
+        )}
+        <button onClick={onClose} className="w-full mt-3 py-2.5 rounded-xl text-sm text-slate-300 bg-slate-800 hover:bg-slate-700">Закрыть</button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Gram Wallet card: balance, receive / history / design ---------- */
+const GRAM_START = 5;
+const WALLET_DESIGNS = [
+  { id: "ocean", name: "Океан", bg: "linear-gradient(135deg,#38bdf8 0%,#2563eb 55%,#1e3a8a 100%)" },
+  { id: "violet", name: "Фиолет", bg: "linear-gradient(135deg,#a78bfa 0%,#7c3aed 55%,#312e81 100%)" },
+  { id: "sunset", name: "Закат", bg: "linear-gradient(135deg,#fb923c 0%,#e11d48 55%,#7c2d12 100%)" },
+  { id: "emerald", name: "Изумруд", bg: "linear-gradient(135deg,#34d399 0%,#059669 55%,#064e3b 100%)" },
+  { id: "rose", name: "Роза", bg: "linear-gradient(135deg,#f9a8d4 0%,#db2777 55%,#831843 100%)" },
+  { id: "gold", name: "Золото", bg: "linear-gradient(135deg,#fde68a 0%,#d97706 55%,#78350f 100%)" },
+  { id: "onyx", name: "Оникс", bg: "linear-gradient(135deg,#475569 0%,#1e293b 55%,#020617 100%)" },
+  { id: "aurora", name: "Аврора", bg: "linear-gradient(135deg,#22d3ee 0%,#8b5cf6 50%,#ec4899 100%)" },
+];
+function GramCoin({ size = 28 }) {
+  return (
+    <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0"
+      style={{ width: size, height: size, fontSize: size * 0.55, background: "linear-gradient(135deg,rgba(255,255,255,0.45),rgba(255,255,255,0.12))", border: "1.5px solid rgba(255,255,255,0.55)" }}>
+      ◈
+    </span>
+  );
+}
+function GramWalletCard({ balance, design, onDesign, address, createdAt, onCopy, accent, isAdmin, onGrant }) {
+  const [sheet, setSheet] = useState(null); // "receive" | "history" | "design"
+  const d = WALLET_DESIGNS.find((x) => x.id === design) || WALLET_DESIGNS[0];
+  const shown = (address || "").replace(/\D/g, "");
+  const masked = shown ? "•••• " + shown.slice(-4) : "•••• ••••";
+  const whole = Math.floor(balance);
+  const frac = String(Math.round((balance - whole) * 100)).padStart(2, "0");
+  return (
+    <div className="mx-4 mt-4">
+      <div className="relative overflow-hidden rounded-3xl px-5 pt-4 pb-5 text-white" style={{ background: d.bg, boxShadow: "0 18px 40px -18px rgba(0,0,0,0.7)" }}>
+        <div className="absolute -top-10 -right-8 w-44 h-44 rounded-full" style={{ background: "rgba(255,255,255,0.12)" }} />
+        <div className="absolute -bottom-16 -left-10 w-52 h-52 rounded-full" style={{ background: "rgba(255,255,255,0.08)" }} />
+        <div className="relative flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <GramCoin size={26} />
+            <span className="text-sm font-semibold tracking-wide">Wallet</span>
+          </div>
+          <span className="text-[11px] font-medium px-2.5 py-1 rounded-full" style={{ background: "rgba(255,255,255,0.18)" }}>NovaGram</span>
+        </div>
+        <div className="relative mt-6">
+          <p className="text-xs opacity-75">Баланс</p>
+          <p className="mt-0.5 flex items-baseline gap-1.5">
+            <span className="text-4xl font-semibold font-display leading-none">{whole}</span>
+            <span className="text-xl font-medium opacity-80 leading-none">.{frac}</span>
+            <span className="text-sm font-semibold opacity-90 ml-1">GRAM</span>
+          </p>
+        </div>
+        <div className="relative mt-5 flex items-center justify-between text-[11px] opacity-80">
+          <span className="font-mono tracking-widest">{masked}</span>
+          <span>Gram Wallet</span>
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {[
+          { id: "receive", label: "Получить", icon: "↓" },
+          { id: "history", label: "История", icon: "☰" },
+          { id: "design", label: "Дизайн", icon: "✦" },
+        ].map((b) => (
+          <button key={b.id} onClick={() => setSheet(b.id)}
+            className="rounded-2xl border border-slate-800 py-2.5 flex flex-col items-center gap-0.5 hover:bg-slate-800/70 transition-colors" style={{ backgroundColor: "rgba(30,41,59,0.45)" }}>
+            <span className="text-base leading-none" style={{ color: accent.c1 }}>{b.icon}</span>
+            <span className="text-[11px] text-slate-300">{b.label}</span>
+          </button>
+        ))}
+      </div>
+      {isAdmin && (
+        <button onClick={() => { const v = window.prompt("Сколько GRAM выдать себе? (можно отрицательное число)", "10"); const n = Number(v); if (v !== null && isFinite(n) && n !== 0) onGrant(n); }}
+          className="w-full mt-2 py-2 rounded-xl text-xs text-slate-400 border border-dashed border-slate-700 hover:text-slate-200">
+          🛡 Выдать GRAM (админ)
+        </button>
+      )}
+
+      {sheet && (
+        <div className="absolute inset-0 z-50 flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.65)" }} onClick={() => setSheet(null)}>
+          <div className="w-full rounded-t-3xl border-t border-slate-800 bg-slate-900 px-5 pt-5 pb-7 max-h-[80%] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="w-10 h-1 rounded-full bg-slate-700 mx-auto mb-4" />
+            {sheet === "receive" && (
+              <div className="text-center">
+                <p className="text-white font-semibold">Получить GRAM</p>
+                <p className="text-xs text-slate-500 mt-1">Твой адрес в Gram Wallet — это номер аккаунта</p>
+                <p className="mt-4 text-lg font-mono text-white break-all">+{shown || "—"}</p>
+                <button onClick={() => { onCopy("+" + shown); setSheet(null); }} className="mt-4 w-full py-2.5 rounded-xl font-medium text-white" style={{ background: accentGradient(accent, 90) }}>Скопировать адрес</button>
+              </div>
+            )}
+            {sheet === "history" && (
+              <div>
+                <p className="text-white font-semibold mb-3">История</p>
+                <div className="flex items-center gap-3 py-2">
+                  <span className="w-9 h-9 rounded-full flex items-center justify-center bg-emerald-950 text-emerald-400">↓</span>
+                  <span className="flex-1 min-w-0">
+                    <p className="text-sm text-white">Приветственный бонус</p>
+                    <p className="text-xs text-slate-500">{createdAgoText(createdAt)}</p>
+                  </span>
+                  <span className="text-sm font-semibold text-emerald-400">+{GRAM_START} GRAM</span>
+                </div>
+              </div>
+            )}
+            {sheet === "design" && (
+              <div>
+                <p className="text-white font-semibold mb-3">Дизайн карточки</p>
+                <div className="grid grid-cols-4 gap-2.5">
+                  {WALLET_DESIGNS.map((x) => (
+                    <button key={x.id} onClick={() => { onDesign(x.id); }} className="flex flex-col items-center gap-1">
+                      <span className="w-full h-14 rounded-xl block" style={{ background: x.bg, boxShadow: x.id === d.id ? "0 0 0 2px " + accent.c1 : "none" }} />
+                      <span className="text-[10px] text-slate-400">{x.name}</span>
+                    </button>
+                  ))}
+                </div>
+                <button onClick={() => setSheet(null)} className="w-full mt-5 py-2.5 rounded-xl text-sm text-slate-300 bg-slate-800">Готово</button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badgesByChat, customBadges, onShowBadgeInfo, notify, accent, onCompose, privacy, profile, avatarHeaderBg, onQuickTogglePin, folderOrder, hiddenFolders, messages, allChats, onUpdateChat, onDeleteChatFromList }) {
   const t = useT();
   const [chatMenu, setChatMenu] = useState(null);
@@ -2665,9 +2875,11 @@ function SettingsScreen({
   badgesByChat, customBadges, onShowBadgeInfo,
   isAdmin, onOpenAdmin, starsBalance, onOpenStarsStats, receivedGifts, onOpenCraft,
   pinnedGiftIds, onTogglePin,
+  gramBalance, walletDesign, onWalletDesign, walletCreatedAt, onGramGrant, onChangeExtras,
 }) {
   const t = useT();
   const [profileTab, setProfileTab] = useState("info");
+  const [extraCard, setExtraCard] = useState(null);
   const myGifts = (receivedGifts && receivedGifts.me) || [];
   const pinnedMyGifts = (pinnedGiftIds || []).map((id) => myGifts.find((e) => e.id === id)).filter(Boolean);
   function copyValue(value) {
@@ -2755,7 +2967,12 @@ function SettingsScreen({
           )}
           <p className="text-slate-400 text-sm mt-0.5">{phoneLabel}</p>
           {profile.username && (
-            <p className="text-sm mt-0.5 font-medium" style={accentTextStyle(accent)}>@{profile.username}</p>
+            <p className="text-sm mt-0.5 font-medium user-grad">@{profile.username}</p>
+          )}
+          {(profile.extraUsernames || []).length > 0 && (
+            <div className="mt-2 px-6">
+              <ExtraUsernameChips items={profile.extraUsernames} accent={accent} center onOpen={(it) => setExtraCard(it)} />
+            </div>
           )}
 
           {(() => {
@@ -2815,7 +3032,7 @@ function SettingsScreen({
               <IconUser className="w-4 h-4" />
             </span>
             <span className="flex-1 min-w-0">
-              <p className="text-sm text-white truncate">@{profile.username || t("settings.usernameEmpty", "не задан")}</p>
+              <p className="text-sm truncate"><span className={profile.username ? "user-grad" : "text-white"}>@{profile.username || t("settings.usernameEmpty", "не задан")}</span></p>
               <p className="text-xs text-slate-500">{t("settings.username", "Username")}</p>
             </span>
           </button>
@@ -2839,6 +3056,15 @@ function SettingsScreen({
             </span>
           </div>
         </div>
+
+        <GramWalletCard balance={gramBalance} design={walletDesign} onDesign={onWalletDesign} address={phoneLabel} createdAt={walletCreatedAt}
+          onCopy={copyValue} accent={accent} isAdmin={isAdmin} onGrant={onGramGrant} />
+        {extraCard && (
+          <ExtraUsernameCard item={extraCard} accent={accent} editable={!!isAdmin}
+            onSaveValue={(v) => onChangeExtras((profile.extraUsernames || []).map((x) => (x.name === extraCard.name ? { ...x, value: v } : x)))}
+            onDelete={() => onChangeExtras((profile.extraUsernames || []).filter((x) => x.name !== extraCard.name))}
+            onClose={() => setExtraCard(null)} />
+        )}
 
         <button
           onClick={onOpenStarsStats}
@@ -2941,9 +3167,13 @@ function SettingsScreen({
 
 const TAKEN_USERNAMES = ["telegram", "admin", "support", "novagram", "test", "root", "moderator", "help", "team"];
 
-function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, badgesByChat, customBadges, isAdmin, onManageBadges, onOpenProfileDesign, starsBalance, onBuyVerification }) {
+function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, badgesByChat, customBadges, isAdmin, onManageBadges, onOpenProfileDesign, starsBalance, onBuyVerification, onChangeExtras }) {
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [xName, setXName] = useState("");
+  const [xVal, setXVal] = useState("");
+  const [xErr, setXErr] = useState("");
+  const [xCard, setXCard] = useState(null);
   const [name, setName] = useState(profile.name);
   const [usernameActive, setUsernameActive] = useState(!!profile.username);
   const [username, setUsername] = useState(profile.username);
@@ -2967,6 +3197,16 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
       const taken = TAKEN_USERNAMES.includes(cleaned.toLowerCase());
       setUsernameStatus(taken ? "taken" : "available");
     }, 400);
+  }
+
+  function addExtra() {
+    const nm = xName.trim();
+    const list = profile.extraUsernames || [];
+    if (nm.length < 3) { setXErr("Минимум 3 символа"); return; }
+    if (nm.startsWith("_") || nm.endsWith("_")) { setXErr("Нельзя ставить _ в начале и в конце"); return; }
+    if (nm.toLowerCase() === (username || "").toLowerCase() || list.some((x) => x.name.toLowerCase() === nm.toLowerCase())) { setXErr("Такой юзернейм у тебя уже есть"); return; }
+    onChangeExtras([...list, { name: nm, createdAt: Date.now(), value: Number(xVal) || 0 }]);
+    setXName(""); setXVal(""); setXErr("");
   }
 
   function removeUsername() {
@@ -3112,6 +3352,40 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
               <span className="text-sm text-slate-300">{t("editProfile.addUsername", "Добавить юзернейм")}</span>
               <span className="text-lg leading-none" style={accentTextStyle(accent)}>+</span>
             </button>
+          )}
+
+          {isAdmin && (
+            <div className="rounded-xl border border-slate-800 p-3" style={{ backgroundColor: "rgba(30,41,59,0.3)" }}>
+              <span className="text-xs text-slate-500 uppercase tracking-wide">Дополнительный юзернейм</span>
+              <div className="mt-2">
+                <ExtraUsernameChips items={profile.extraUsernames || []} accent={accent} onOpen={(it) => setXCard(it)} />
+              </div>
+              <div className="flex gap-2 mt-2">
+                <div className="flex-1 min-w-0 flex items-center rounded-xl px-3 border border-slate-700 focus-within:border-cyan-500 bg-slate-800/60">
+                  <span className="text-slate-500 mr-1">@</span>
+                  <input value={xName} onChange={(e) => { setXName(e.target.value.replace(/[^A-Za-z0-9_]/g, "").slice(0, 32)); setXErr(""); }}
+                    placeholder="username" className="w-full py-2.5 bg-transparent text-white outline-none text-sm placeholder-slate-600" />
+                </div>
+                <div className="w-28 shrink-0 flex items-center rounded-xl px-3 border border-slate-700 focus-within:border-cyan-500 bg-slate-800/60">
+                  <input value={xVal} inputMode="decimal" onChange={(e) => setXVal(e.target.value.replace(/[^0-9.]/g, "").slice(0, 12))}
+                    placeholder="0" className="w-full py-2.5 bg-transparent text-white outline-none text-sm placeholder-slate-600" />
+                  <span className="text-[10px] text-slate-500 ml-1">GRAM</span>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-1">Ценность в GRAM можно не указывать — будет 0.</p>
+              {xErr && <p className="text-rose-400 text-xs mt-1">{xErr}</p>}
+              <button onClick={addExtra} disabled={!xName.trim()}
+                className={"w-full mt-2 py-2.5 rounded-xl text-sm font-medium transition-opacity " + (xName.trim() ? "text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed")}
+                style={xName.trim() ? { background: accentGradient(accent, 90) } : undefined}>
+                + Добавить юзернейм
+              </button>
+            </div>
+          )}
+          {xCard && (
+            <ExtraUsernameCard item={xCard} accent={accent} editable
+              onSaveValue={(v) => onChangeExtras((profile.extraUsernames || []).map((x) => (x.name === xCard.name ? { ...x, value: v } : x)))}
+              onDelete={() => onChangeExtras((profile.extraUsernames || []).filter((x) => x.name !== xCard.name))}
+              onClose={() => setXCard(null)} />
           )}
 
           <label className="block">
@@ -5133,6 +5407,7 @@ function ContactProfileScreen({
   const [autoDeleteOpen, setAutoDeleteOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [extraCard, setExtraCard] = useState(null);
   const [profileTab, setProfileTab] = useState("info");
   const TRANSFER_PRESETS = [50, 100, 250, 500];
 
@@ -5215,10 +5490,14 @@ function ContactProfileScreen({
                 {statusText}
               </p>
               {chat.username && (
-                <button onClick={copyUsername} className="mt-2 text-sm font-medium" style={accentTextStyle(accent)}>
+                <button onClick={copyUsername} className="mt-2 text-sm font-medium user-grad">
                   @{chat.username}
                 </button>
               )}
+              {(chat.extras || []).length > 0 && (
+                <div className="mt-2 px-6"><ExtraUsernameChips items={chat.extras} accent={accent} center onOpen={(it) => setExtraCard(it)} /></div>
+              )}
+              {extraCard && <ExtraUsernameCard item={extraCard} accent={accent} onClose={() => setExtraCard(null)} />}
             </React.Fragment>
           )}
         </div>
@@ -5819,6 +6098,24 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
           </div>
         )}
       </div>
+
+      {(() => {
+        if (chat.deleted || chat.saved) return null;
+        const badgeRow = chat.remoteId ? rowFromSerializedBadge(chat.badge, accent) : buildBadgeCapsuleRows(badgesByChat[chat.id], customBadges, accent)[0];
+        if (!badgeRow) return null;
+        return (
+          <div className="shrink-0 px-4 py-2 flex justify-center border-b border-slate-800/60" style={{ backgroundColor: "rgba(2,6,23,0.35)" }}>
+            <button type="button" onClick={() => onShowBadgeInfo(badgeRow.badgeMeta)}
+              className="max-w-full flex items-center gap-2 rounded-full px-3.5 py-1.5 border hover:brightness-110 transition-colors"
+              style={badgeRowStyle(badgeRow.color)}>
+              <span className="shrink-0">{badgeRow.icon}</span>
+              <span className="text-xs font-semibold leading-snug truncate" style={!badgeRow.gradient ? { color: badgeRow.color } : undefined}>
+                {renderBadgeDescriptionText(badgeRow.text, { gradient: badgeRow.gradient, highlightWord: badgeRow.highlightWord })}
+              </span>
+            </button>
+          </div>
+        );
+      })()}
 
       {optionsOpen && (
         <React.Fragment>
@@ -7048,6 +7345,10 @@ function loadSavedState() {
   }
 }
 
+// A brand-new account starts like in the real Telegram: only Saved Messages and the service bot.
+const START_CHATS = CHATS.filter((c) => c.id === 1 || c.id === 11);
+const START_MESSAGES = Object.fromEntries(Object.entries(INITIAL_MESSAGES).filter(([k]) => k === "1" || k === "11"));
+
 function App() {
   const saved = loadSavedState();
   const [screen, setScreen] = useState(saved.phone && (saved.net || !getStoredServerUrl()) ? "chats" : "login");
@@ -7059,10 +7360,10 @@ function App() {
   const [powerSaving, setPowerSaving] = useState(!!saved.powerSaving);
   const [fontId, setFontId] = useState(saved.fontId || "space");
 
-  const [chats, setChats] = useState(saved.chats || CHATS);
+  const [chats, setChats] = useState(saved.chats || START_CHATS);
   const [folderOrder, setFolderOrder] = useState(saved.folderOrder || CHAT_FOLDERS.map((f) => f.id));
   const [hiddenFolders, setHiddenFolders] = useState(saved.hiddenFolders || []);
-  const [messages, setMessages] = useState(saved.messages || INITIAL_MESSAGES);
+  const [messages, setMessages] = useState(saved.messages || START_MESSAGES);
   const [profile, setProfile] = useState(saved.profile || {
     name: "Новый пользователь", username: "", bio: "", avatarImage: null,
     bannerId: "none", frameId: "none", nameStyleId: "none", statusEmoji: null, backgroundEmoji: null,
@@ -7087,6 +7388,9 @@ function App() {
   const [netSession, setNetSession] = useState(saved.net || null);
   const [netOnline, setNetOnline] = useState(false);
   const netRef = React.useRef({});
+  const [gramBalance, setGramBalance] = useState(saved.gramBalance !== undefined ? saved.gramBalance : GRAM_START);
+  const [walletDesign, setWalletDesign] = useState(saved.walletDesign || "ocean");
+  const [walletCreatedAt] = useState(saved.walletCreatedAt || Date.now());
   const [craftOpen, setCraftOpen] = useState(false);
   const [lastBonusDate, setLastBonusDate] = useState(saved.lastBonusDate || null);
   const [scheduledMessages, setScheduledMessages] = useState(saved.scheduledMessages || {});
@@ -7122,7 +7426,7 @@ function App() {
     chats, folderOrder, hiddenFolders, messages, profile, notifications, privacy, dataStorage,
     badgesByChat, customBadges, starsBalance, starsHistory, receivedGifts, lastBonusDate,
     passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds,
-    isAdmin, adminV2: true, net: netSession,
+    isAdmin, adminV2: true, net: netSession, gramBalance, walletDesign, walletCreatedAt,
   });
   const saveRef = React.useRef(null);
   const saveWarnedRef = React.useRef(false);
@@ -7140,7 +7444,7 @@ function App() {
   saveRef.current = writeSave;
   useEffect(() => { writeSave(); }, [screen, phone, countryCode, accentIdx, powerSaving, fontId, chats, folderOrder, hiddenFolders, messages,
       profile, notifications, privacy, dataStorage, badgesByChat, customBadges, starsBalance, starsHistory,
-      receivedGifts, lastBonusDate, passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, isAdmin, netSession]);
+      receivedGifts, lastBonusDate, passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, isAdmin, netSession, gramBalance, walletDesign]);
   // Flush right when the tab is hidden/closed so nothing is lost even if the last change was a split second ago.
   useEffect(() => {
     const flush = () => { if (saveRef.current) saveRef.current(); };
@@ -7203,7 +7507,14 @@ function App() {
       const r = await netApi(serverUrl, "/api/login", { number: countryCode + phone, name: profile.name, username: profile.username });
       if (r.error) { showToast(r.error); return; }
       setNetSession({ token: r.token, id: r.me.id });
-      setProfile((pr) => ({ ...pr, username: r.me.username || pr.username }));
+      setProfile((pr) => ({ ...pr, username: pr.username && pr.username.toLowerCase() === r.me.username ? pr.username : (r.me.username || pr.username) }));
+      // Every new account gets a chat with the owner (@Nova), like a first contact.
+      const ow = r.owner;
+      if (ow && ow.id !== r.me.id) {
+        const ocid = Number(ow.id);
+        setChats((prev) => (prev.some((c) => c.id === ocid) ? prev : [...prev, { id: ocid, remoteId: ow.id, name: ow.name, username: ow.username, badge: ow.badge, extras: ow.extras, message: "Владелец NovaGram", time: nowLabel(), unread: 0, kind: "personal" }]));
+        setMessages((prev) => (prev[ocid] ? prev : { ...prev, [ocid]: [] }));
+      }
       claimDailyBonusIfDue();
       setScreen("chats");
     } catch (e) { showToast("Нет связи с сервером"); }
@@ -7236,7 +7547,7 @@ function App() {
     });
     setChats((prev) => {
       const exists = prev.some((c) => c.id === cid);
-      const patch = { name: m.from.name, username: m.from.username, message: preview, time: nowLabel() };
+      const patch = { name: m.from.name, username: m.from.username, badge: m.from.badge || null, extras: m.from.extras || [], message: preview, time: nowLabel() };
       if (exists) return prev.map((c) => (c.id === cid ? { ...c, ...patch, unread: isOpen ? 0 : (c.unread || 0) + 1 } : c));
       return [{ id: cid, remoteId: m.from.id, kind: "personal", unread: isOpen ? 0 : 1, ...patch }, ...prev];
     });
@@ -7268,16 +7579,29 @@ function App() {
     if (c && c.remoteId) netApi(serverUrl, "/api/read", { token: netSession.token, with: c.remoteId }).catch(() => {});
   }, [screen, activeChatId]);
 
+  // Refresh the other person's name / username / badge when their chat is opened.
+  useEffect(() => {
+    if (!serverUrl || !netSession || screen !== "chat") return;
+    const c = chats.find((x) => x.id === activeChatId);
+    if (!c || !c.remoteId) return;
+    fetch(serverUrl + "/api/find?token=" + encodeURIComponent(netSession.token) + "&q=" + encodeURIComponent(c.remoteId))
+      .then((x) => x.json()).then((r) => {
+        if (!r || !r.user) return;
+        const u = r.user;
+        setChats((prev) => prev.map((x) => (x.id === c.id ? { ...x, name: u.name, username: u.username, badge: u.badge || null, extras: u.extras || [] } : x)));
+      }).catch(() => {});
+  }, [screen, activeChatId]);
+
   // Keep my name / username / bio on the server in sync with the profile.
   useEffect(() => {
     if (!serverUrl || !netSession) return;
     const tm = setTimeout(() => {
-      netApi(serverUrl, "/api/profile", { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio }).then((r) => {
+      netApi(serverUrl, "/api/profile", { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio, badge: serializeFirstBadge(badgesByChat.me, customBadges, accent), extras: profile.extraUsernames || [] }).then((r) => {
         if (r && r.error) showToast(r.error);
       }).catch(() => {});
     }, 900);
     return () => clearTimeout(tm);
-  }, [profile.name, profile.username, profile.bio, serverUrl, netSession && netSession.token]);
+  }, [profile.name, profile.username, profile.bio, profile.extraUsernames, badgesByChat.me, customBadges, serverUrl, netSession && netSession.token]);
 
   async function handleStartNetChat(q) {
     try {
@@ -7286,7 +7610,7 @@ function App() {
       const u = r.user;
       if (u.id === netSession.id) { showToast("Это вы :)"); return; }
       const cid = Number(u.id);
-      setChats((prev) => (prev.some((c) => c.id === cid) ? prev : [{ id: cid, remoteId: u.id, name: u.name, username: u.username, message: "Чат создан", time: nowLabel(), unread: 0, kind: "personal" }, ...prev]));
+      setChats((prev) => (prev.some((c) => c.id === cid) ? prev : [{ id: cid, remoteId: u.id, name: u.name, username: u.username, badge: u.badge || null, extras: u.extras || [], message: "Чат создан", time: nowLabel(), unread: 0, kind: "personal" }, ...prev]));
       setMessages((prev) => (prev[cid] ? prev : { ...prev, [cid]: [] }));
       setComposeOpen(false);
       setActiveChatId(cid);
@@ -7900,6 +8224,9 @@ function App() {
           receivedGifts={receivedGifts}
           onOpenCraft={() => setCraftOpen(true)}
           pinnedGiftIds={pinnedGiftIds}
+          gramBalance={gramBalance} walletDesign={walletDesign} onWalletDesign={setWalletDesign} walletCreatedAt={walletCreatedAt}
+          onGramGrant={(n) => { setGramBalance((b) => Math.max(0, Math.round((b + n) * 100) / 100)); showToast((n > 0 ? "+" : "") + n + " GRAM"); }}
+          onChangeExtras={(list) => setProfile((pr) => ({ ...pr, extraUsernames: list }))}
           onTogglePin={handleTogglePin}
         />
       )}
@@ -7920,6 +8247,7 @@ function App() {
           badgesByChat={badgesByChat}
           customBadges={customBadges}
           isAdmin={isAdmin}
+          onChangeExtras={(list) => setProfile((pr) => ({ ...pr, extraUsernames: list }))}
           onManageBadges={() => setScreen("admin")}
           onOpenProfileDesign={() => setScreen("profileDesign")}
           starsBalance={starsBalance}

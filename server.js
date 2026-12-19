@@ -13,7 +13,7 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "data.json");
 const CLIENT_FILE = process.env.CLIENT_FILE || path.join(__dirname, "nova.html");
 
 /* ---------- persistence (best effort; free hosts may wipe the disk on restart — numbers still stay valid, see below) ---------- */
-let db = { users: {}, inbox: {}, revoked: [], labels: {}, custom: [] };
+let db = { users: {}, inbox: {}, revoked: [], labels: {}, custom: [], owner: "" };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
 let saveTimer = null;
 function save() {
@@ -47,7 +47,20 @@ function limited(key, max, windowMs) {
   arr.push(now); hits.set(key, arr); return arr.length > max;
 }
 setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some((t) => now - t < 60000)) hits.delete(k); }, 60000).unref();
-const pub = (u) => ({ id: u.id, name: u.name, username: u.username || "", bio: u.bio || "" });
+// The owner (one number) is the "developer" account: username @nova is reserved for it, and only it can publish a badge / extra usernames.
+const ownerNumber = () => db.owner || process.env.OWNER_NUMBER || ADMIN_NUMBER;
+const RESERVED = ["nova", "novagram"];
+const pub = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [] });
+const ownerPub = () => { const n = ownerNumber(); return db.users[n] ? pub(db.users[n]) : { id: n, name: "Nova", username: "Nova", bio: "", badge: null, extras: [] }; };
+const str = (v, max) => String(v == null ? "" : v).slice(0, max);
+function cleanBadge(b) {
+  if (!b || typeof b !== "object" || !b.key) return null;
+  return { key: str(b.key, 40), text: str(b.text, 200), color: str(b.color, 20), gradient: b.gradient ? str(b.gradient, 20) : null, highlightWord: b.highlightWord ? str(b.highlightWord, 40) : null, emoji: b.emoji ? str(b.emoji, 8) : null };
+}
+function cleanExtras(a) {
+  if (!Array.isArray(a)) return [];
+  return a.slice(0, 100).map((x) => ({ name: String((x && x.name) || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 32), createdAt: Number(x && x.createdAt) || Date.now(), value: Math.max(0, Number(x && x.value) || 0) })).filter((x) => x.name);
+}
 function send(res, code, obj) {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Methods": "GET,POST,OPTIONS" });
   res.end(JSON.stringify(obj));
@@ -65,19 +78,21 @@ function push(number, event, payload) {
 }
 const cleanName = (s, max) => String(s || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, max);
 const cleanUsername = (s) => String(s || "").replace(/^@/, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 32);
-const usernameTaken = (uname, selfId) => uname && Object.values(db.users).some((u) => u.username === uname && u.id !== selfId);
+const usernameTaken = (uname, selfId) => uname && ((RESERVED.includes(uname) && selfId !== ownerNumber()) || Object.values(db.users).some((u) => u.username === uname && u.id !== selfId));
 const isAdminKey = (k) => typeof k === "string" && k.length === ADMIN_KEY.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(ADMIN_KEY));
 
 const ADMIN_PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>NovaGram admin</title>
 <style>body{font:16px system-ui;background:#0b1220;color:#e2e8f0;max-width:480px;margin:0 auto;padding:20px}input,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;width:100%;box-sizing:border-box;margin:4px 0}button{background:#2563eb;border:0}code{display:block;padding:8px;background:#111827;border-radius:8px;margin:4px 0;word-break:break-all}small{color:#94a3b8}</style>
 <h2>NovaGram — выдача номеров</h2><input id=k type=password placeholder="ADMIN_KEY"><input id=l placeholder="Кому (метка, необязательно)"><input id=c type=number value=1 min=1 max=20>
 <button onclick=issue()>Выдать номер(а)</button><button onclick=list() style="background:#334155">Список выданных</button>
+<hr style="border-color:#334155;margin:18px 0"><input id=ow placeholder="Номер владельца (@Nova), например 888" inputmode=numeric><button onclick=owner() style="background:#0891b2">Назначить владельцем</button>
 <hr style="border-color:#334155;margin:18px 0"><input id=cn placeholder="Свой номер, например 888 или 888777" inputmode=numeric><button onclick=custom() style="background:#7c3aed">Добавить свой номер</button><div id=o></div><script>
 const $=i=>document.getElementById(i);const fmt=n=>'+'+n.slice(0,3)+' '+n.slice(3);
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({key:$('k').value},b||{}))});return r.json()}
 async function issue(){const r=await api('/api/issue',{count:+$('c').value,label:$('l').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Номер вводится в приложении: код +888, дальше 12 цифр</small>'+r.numbers.map(n=>'<code>'+fmt(n)+'</code>').join('')}
-async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a></code>').join('')}
+async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+' · Владелец: '+r.owner+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a></code>').join('')}
 async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. Вводи: первые 3 цифры в поле кода, остальные в длинное поле.</small><code>'+r.number+'</code>'}
+async function owner(){const r=await api('/api/owner',{number:$('ow').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Владелец назначен: '+r.owner+'. Зайди этим номером заново.</small>'}
 async function rev(n,e){e.preventDefault();await api('/api/revoke',{number:n});list()}
 </script>`;
 
@@ -129,17 +144,26 @@ const server = http.createServer(async (req, res) => {
       const u = { id: n, name: cleanName(b.name, 40) || old.name || "Пользователь", username: old.username || "", bio: old.bio || "", created: old.created || Date.now() };
       const wanted = cleanUsername(b.username);
       if (wanted && wanted !== u.username && !usernameTaken(wanted, n)) u.username = wanted;
+      if (old.badge) u.badge = old.badge; if (old.extras) u.extras = old.extras;
+      if (n === ownerNumber()) u.username = "nova";
+      else if (RESERVED.includes(u.username)) u.username = "";
       db.users[n] = u; save();
-      return send(res, 200, { token: tokenFor(n), me: pub(u) });
+      return send(res, 200, { token: tokenFor(n), me: pub(u), owner: ownerPub() });
     }
 
-    if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke" || url.pathname === "/api/custom") {
+    if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner") {
       if (limited("adm:" + ip, 20, 60000)) return send(res, 429, { error: "too many requests" });
       if (!isAdminKey(b.key)) return send(res, 403, { error: "Неверный ключ" });
       if (url.pathname === "/api/issue") {
         const count = Math.min(20, Math.max(1, Number(b.count) || 1)); const out = [];
         for (let i = 0; i < count; i++) { const n = randomNumber(); out.push(n); if (b.label) db.labels[n] = cleanName(b.label, 40); }
         save(); return send(res, 200, { numbers: out });
+      }
+      if (url.pathname === "/api/owner") {
+        const n = String(b.number || "").replace(/\D/g, "");
+        if (n.length < 3 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 3–15 цифр" });
+        db.owner = n; if (!isIssued(n)) db.custom.push(n); save();
+        return send(res, 200, { owner: n });
       }
       if (url.pathname === "/api/custom") {
         const n = String(b.number || "").replace(/\D/g, "");
@@ -154,7 +178,7 @@ const server = http.createServer(async (req, res) => {
         const set = clients.get(n); if (set) for (const r of set) r.end(); save();
         return send(res, 200, { ok: true });
       }
-      return send(res, 200, { adminNumber: ADMIN_NUMBER, users: Object.values(db.users).map((u) => ({ id: u.id, name: u.name, username: u.username, revoked: db.revoked.includes(u.id) })) });
+      return send(res, 200, { adminNumber: ADMIN_NUMBER, owner: ownerNumber(), users: Object.values(db.users).map((u) => ({ id: u.id, name: u.name, username: u.username, revoked: db.revoked.includes(u.id) })) });
     }
 
     const me = userByToken(b.token);
@@ -163,11 +187,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/profile") {
       me.name = cleanName(b.name, 40) || me.name;
       me.bio = cleanName(b.bio, 140);
-      const wanted = cleanUsername(b.username);
+      const wanted = me.id === ownerNumber() ? "nova" : cleanUsername(b.username);
       if (wanted !== me.username) {
         if (wanted && usernameTaken(wanted, me.id)) return send(res, 409, { error: "Этот username занят", me: pub(me) });
         me.username = wanted;
       }
+      if (me.id === ownerNumber()) { me.badge = cleanBadge(b.badge); me.extras = cleanExtras(b.extras); }
       save(); return send(res, 200, { me: pub(me) });
     }
 

@@ -13,7 +13,7 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "data.json");
 const CLIENT_FILE = process.env.CLIENT_FILE || path.join(__dirname, "nova.html");
 
 /* ---------- persistence (best effort; free hosts may wipe the disk on restart — numbers still stay valid, see below) ---------- */
-let db = { users: {}, inbox: {}, revoked: [], labels: {} };
+let db = { users: {}, inbox: {}, revoked: [], labels: {}, custom: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
 let saveTimer = null;
 function save() {
@@ -25,6 +25,10 @@ function save() {
 const hmac = (s) => crypto.createHmac("sha256", ADMIN_KEY).update(s).digest("hex");
 function checkDigits(body) { return String(parseInt(hmac("num:" + body).slice(0, 10), 16) % 1000000).padStart(6, "0"); }
 function makeNumber(rand6) { const body = "888" + rand6; return body + checkDigits(body); }   // 888 + 6 random + 6 check = 15 digits
+// Custom numbers: added by hand on /admin (kept in data.json) or permanently via the CUSTOM_NUMBERS env var ("888,777123,...").
+const envCustom = (process.env.CUSTOM_NUMBERS || "").split(/[\s,;]+/).map((x) => x.replace(/\D/g, "")).filter(Boolean);
+const isCustom = (n) => envCustom.includes(n) || (db.custom || []).includes(n);
+function isIssued(n) { return validNumber(n) || isCustom(n); }
 function validNumber(n) { return /^888\d{12}$/.test(n) && checkDigits(n.slice(0, 9)) === n.slice(9); }
 function randomNumber() { return makeNumber(String(crypto.randomInt(0, 1000000)).padStart(6, "0")); }
 const ADMIN_NUMBER = makeNumber("000000");
@@ -67,11 +71,13 @@ const isAdminKey = (k) => typeof k === "string" && k.length === ADMIN_KEY.length
 const ADMIN_PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>NovaGram admin</title>
 <style>body{font:16px system-ui;background:#0b1220;color:#e2e8f0;max-width:480px;margin:0 auto;padding:20px}input,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;width:100%;box-sizing:border-box;margin:4px 0}button{background:#2563eb;border:0}code{display:block;padding:8px;background:#111827;border-radius:8px;margin:4px 0;word-break:break-all}small{color:#94a3b8}</style>
 <h2>NovaGram — выдача номеров</h2><input id=k type=password placeholder="ADMIN_KEY"><input id=l placeholder="Кому (метка, необязательно)"><input id=c type=number value=1 min=1 max=20>
-<button onclick=issue()>Выдать номер(а)</button><button onclick=list() style="background:#334155">Список выданных</button><div id=o></div><script>
+<button onclick=issue()>Выдать номер(а)</button><button onclick=list() style="background:#334155">Список выданных</button>
+<hr style="border-color:#334155;margin:18px 0"><input id=cn placeholder="Свой номер, например 888 или 888777" inputmode=numeric><button onclick=custom() style="background:#7c3aed">Добавить свой номер</button><div id=o></div><script>
 const $=i=>document.getElementById(i);const fmt=n=>'+'+n.slice(0,3)+' '+n.slice(3);
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({key:$('k').value},b||{}))});return r.json()}
 async function issue(){const r=await api('/api/issue',{count:+$('c').value,label:$('l').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Номер вводится в приложении: код +888, дальше 12 цифр</small>'+r.numbers.map(n=>'<code>'+fmt(n)+'</code>').join('')}
 async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a></code>').join('')}
+async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. Вводи: первые 3 цифры в поле кода, остальные в длинное поле.</small><code>'+r.number+'</code>'}
 async function rev(n,e){e.preventDefault();await api('/api/revoke',{number:n});list()}
 </script>`;
 
@@ -117,7 +123,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/login") {
       if (limited("login:" + ip, 12, 60000)) return send(res, 429, { error: "Слишком много попыток, подожди минуту" });
       const n = String(b.number || "").replace(/\D/g, "");
-      if (!validNumber(n)) return send(res, 403, { error: "Такой номер не выдавался. Номер выдаёт администратор." });
+      if (!isIssued(n)) return send(res, 403, { error: "Такой номер не выдавался. Номер выдаёт администратор." });
       if (db.revoked.includes(n)) return send(res, 403, { error: "Номер отключён администратором" });
       const old = db.users[n] || {};
       const u = { id: n, name: cleanName(b.name, 40) || old.name || "Пользователь", username: old.username || "", bio: old.bio || "", created: old.created || Date.now() };
@@ -127,13 +133,20 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { token: tokenFor(n), me: pub(u) });
     }
 
-    if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke") {
+    if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke" || url.pathname === "/api/custom") {
       if (limited("adm:" + ip, 20, 60000)) return send(res, 429, { error: "too many requests" });
       if (!isAdminKey(b.key)) return send(res, 403, { error: "Неверный ключ" });
       if (url.pathname === "/api/issue") {
         const count = Math.min(20, Math.max(1, Number(b.count) || 1)); const out = [];
         for (let i = 0; i < count; i++) { const n = randomNumber(); out.push(n); if (b.label) db.labels[n] = cleanName(b.label, 40); }
         save(); return send(res, 200, { numbers: out });
+      }
+      if (url.pathname === "/api/custom") {
+        const n = String(b.number || "").replace(/\D/g, "");
+        if (n.length < 3 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 3–15 цифр" });
+        if (!db.custom.includes(n)) db.custom.push(n);
+        db.revoked = db.revoked.filter((x) => x !== n);
+        save(); return send(res, 200, { number: n, permanent: envCustom.includes(n) });
       }
       if (url.pathname === "/api/revoke") {
         const n = String(b.number || "").replace(/\D/g, "");

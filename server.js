@@ -13,12 +13,35 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "data.json");
 const CLIENT_FILE = process.env.CLIENT_FILE || path.join(__dirname, "nova.html");
 
 /* ---------- persistence (best effort; free hosts may wipe the disk on restart — numbers still stay valid, see below) ---------- */
-let db = { users: {}, inbox: {}, revoked: [], labels: {}, custom: [], owner: "" };
+// Optional free external storage (Upstash Redis REST): keeps everything alive across restarts of a free host.
+const REST_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "");
+const REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
+const REST_KEY = "novagram_db";
+let db = { users: {}, inbox: {}, revoked: [], labels: {}, custom: [], owner: "", claims: {} };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
+async function loadRemote() {
+  if (!REST_URL || !REST_TOKEN) return;
+  try {
+    const r = await fetch(REST_URL + "/get/" + REST_KEY, { headers: { Authorization: "Bearer " + REST_TOKEN } });
+    const j = await r.json();
+    if (j && j.result) db = Object.assign(db, JSON.parse(j.result));
+    console.log("Loaded data from Upstash");
+  } catch (e) { console.error("Upstash load failed:", e.message); }
+}
 let saveTimer = null;
 function save() {
   if (saveTimer) return;
-  saveTimer = setTimeout(() => { saveTimer = null; try { fs.writeFileSync(DATA_FILE, JSON.stringify(db)); } catch (e) {} }, 400);
+  saveTimer = setTimeout(async () => {
+    saveTimer = null;
+    let json = JSON.stringify(db);
+    try { fs.writeFileSync(DATA_FILE, json); } catch (e) {}
+    if (REST_URL && REST_TOKEN) {
+      try {
+        if (json.length > 900000) { const lite = Object.assign({}, db, { inbox: {} }); json = JSON.stringify(lite); }
+        await fetch(REST_URL + "/set/" + REST_KEY, { method: "POST", headers: { Authorization: "Bearer " + REST_TOKEN }, body: json });
+      } catch (e) { console.error("Upstash save failed:", e.message); }
+    }
+  }, 600);
 }
 
 /* ---------- numbers: stateless, so a wiped disk can never invalidate an issued number ---------- */
@@ -32,11 +55,15 @@ function isIssued(n) { return validNumber(n) || isCustom(n); }
 function validNumber(n) { return /^888\d{12}$/.test(n) && checkDigits(n.slice(0, 9)) === n.slice(9); }
 function randomNumber() { return makeNumber(String(crypto.randomInt(0, 1000000)).padStart(6, "0")); }
 const ADMIN_NUMBER = makeNumber("000000");
-const tokenFor = (n) => hmac("tok:" + n).slice(0, 40);
+// token = "<number>.<signature>": verifiable without the database, so sessions survive a server restart.
+const tokenFor = (n) => n + "." + hmac("tok:" + n).slice(0, 32);
 function userByToken(tok) {
-  if (typeof tok !== "string" || tok.length !== 40) return null;
-  for (const n of Object.keys(db.users)) if (tokenFor(n) === tok && !db.revoked.includes(n)) return db.users[n];
-  return null;
+  if (typeof tok !== "string" || tok.length > 60) return null;
+  const i = tok.indexOf("."); if (i < 3) return null;
+  const n = tok.slice(0, i);
+  if (!/^\d{3,15}$/.test(n) || tokenFor(n) !== tok || db.revoked.includes(n)) return null;
+  if (!db.users[n]) db.users[n] = { id: n, name: "Пользователь", username: "", bio: "", created: Date.now() };
+  return db.users[n];
 }
 
 /* ---------- helpers ---------- */
@@ -50,16 +77,36 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.so
 // The owner (one number) is the "developer" account: username @nova is reserved for it, and only it can publish a badge / extra usernames.
 const ownerNumber = () => db.owner || process.env.OWNER_NUMBER || ADMIN_NUMBER;
 const RESERVED = ["nova", "novagram"];
-const pub = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [] });
-const ownerPub = () => { const n = ownerNumber(); return db.users[n] ? pub(db.users[n]) : { id: n, name: "Nova", username: "Nova", bio: "", badge: null, extras: [] }; };
+const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
+const pub = (u) => Object.assign(pubLite(u), { avatar: u.avatar || "" });
+const ownerPub = () => { const n = ownerNumber(); return db.users[n] ? pub(db.users[n]) : { id: n, name: "Nova", username: "Nova", bio: "", badge: null, extras: [], card: null, marks: null, created: 0, avatarV: 0, upd: {}, avatar: "" }; };
 const str = (v, max) => String(v == null ? "" : v).slice(0, max);
 function cleanBadge(b) {
   if (!b || typeof b !== "object" || !b.key) return null;
   return { key: str(b.key, 40), text: str(b.text, 200), color: str(b.color, 20), gradient: b.gradient ? str(b.gradient, 20) : null, highlightWord: b.highlightWord ? str(b.highlightWord, 40) : null, emoji: b.emoji ? str(b.emoji, 8) : null };
 }
-function cleanExtras(a) {
+function cleanCard(c) {
+  if (!c || typeof c !== "object") return null;
+  const emojis = (Array.isArray(c.emojis) ? c.emojis : []).slice(0, 5).map((e) => String(e || "").replace(/[\w\s<>&"'`]/g, "").slice(0, 8)).filter(Boolean);
+  return { design: c.design === "graphite" ? "graphite" : "blue", emojis, gram: Math.max(0, Math.min(1e12, Number(c.gram) || 0)) };
+}
+function cleanMarks(m) {
+  if (!m || typeof m !== "object") return null;
+  const ids = (a) => (Array.isArray(a) ? a : []).slice(0, 40).map((x) => str(x, 40)).filter(Boolean);
+  const sides = (o) => { const r = {}; if (o && typeof o === "object") for (const k of Object.keys(o).slice(0, 60)) r[str(k, 40)] = o[k] === "left" ? "left" : "right"; return r; };
+  return {
+    verified: !!m.verified, verifiedDescription: str(m.verifiedDescription, 200), verifiedSide: m.verifiedSide === "left" ? "left" : "right",
+    badgeIds: ids(m.badgeIds), badgeSides: sides(m.badgeSides),
+    customBadgeIds: ids(m.customBadgeIds), customBadgeSides: sides(m.customBadgeSides),
+    customBadges: (Array.isArray(m.customBadges) ? m.customBadges : []).slice(0, 20).map((c) => ({ id: str(c && c.id, 40), label: str(c && c.label, 60), emoji: str(c && c.emoji, 8), color: str(c && c.color, 20) })).filter((c) => c.id),
+    frozen: ["temp", "full"].includes(m.frozen) ? m.frozen : "none",
+    label: ["scam", "fake", "check"].includes(m.label) ? m.label : "",
+  };
+}
+function cleanAvatar(v) { return typeof v === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(v) && v.length <= 30000 ? v : null; }
+function cleanExtras(a, max) {
   if (!Array.isArray(a)) return [];
-  return a.slice(0, 100).map((x) => ({ name: String((x && x.name) || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 32), createdAt: Number(x && x.createdAt) || Date.now(), value: Math.max(0, Number(x && x.value) || 0) })).filter((x) => x.name);
+  return a.slice(0, max || 3).map((x) => ({ name: String((x && x.name) || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 32), createdAt: Number(x && x.createdAt) || Date.now(), value: Math.max(0, Number(x && x.value) || 0) })).filter((x) => x.name);
 }
 function send(res, code, obj) {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Methods": "GET,POST,OPTIONS" });
@@ -90,9 +137,10 @@ const ADMIN_PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport conte
 const $=i=>document.getElementById(i);const fmt=n=>'+'+n.slice(0,3)+' '+n.slice(3);
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({key:$('k').value},b||{}))});return r.json()}
 async function issue(){const r=await api('/api/issue',{count:+$('c').value,label:$('l').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Номер вводится в приложении: код +888, дальше 12 цифр</small>'+r.numbers.map(n=>'<code>'+fmt(n)+'</code>').join('')}
-async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+' · Владелец: '+r.owner+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a></code>').join('')}
+async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+' · Владелец: '+r.owner+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a>'+(u.claimed?' · <a href=# onclick="unc(\\\''+u.id+'\\\',event)">сбросить привязку</a>':'')+'</code>').join('')}
 async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. Вводи: первые 3 цифры в поле кода, остальные в длинное поле.</small><code>'+r.number+'</code>'}
 async function owner(){const r=await api('/api/owner',{number:$('ow').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Владелец назначен: '+r.owner+'. Зайди этим номером заново.</small>'}
+async function unc(n,e){e.preventDefault();await api('/api/unclaim',{number:n});list()}
 async function rev(n,e){e.preventDefault();await api('/api/revoke',{number:n});list()}
 </script>`;
 
@@ -116,7 +164,7 @@ const server = http.createServer(async (req, res) => {
       res.write("retry: 3000\n\n");
       if (!clients.has(me.id)) clients.set(me.id, new Set());
       clients.get(me.id).add(res);
-      res.write("event: hello\ndata: " + JSON.stringify({ me: pub(me) }) + "\n\n");
+      res.write("event: hello\ndata: " + JSON.stringify({ me: pub(me), isOwner: me.id === ownerNumber() }) + "\n\n");
       for (const m of db.inbox[me.id] || []) res.write("event: message\ndata: " + JSON.stringify(m) + "\n\n");
       const ping = setInterval(() => res.write(": ping\n\n"), 20000);
       req.on("close", () => { clearInterval(ping); const s = clients.get(me.id); if (s) { s.delete(res); if (!s.size) clients.delete(me.id); } });
@@ -127,7 +175,8 @@ const server = http.createServer(async (req, res) => {
       const me = userByToken(url.searchParams.get("token")); if (!me) return send(res, 401, { error: "bad token" });
       if (limited("find:" + me.id, 30, 60000)) return send(res, 429, { error: "too many requests" });
       const q = String(url.searchParams.get("q") || "").trim().replace(/^@/, "").toLowerCase();
-      const u = Object.values(db.users).find((x) => x.id === q.replace(/\D/g, "") || (q && x.username === q));
+      const digits = q.replace(/[\s+()-]/g, "");
+      const u = Object.values(db.users).find((x) => (/^\d+$/.test(digits) && x.id === digits) || (q && (x.username === q || (x.id === ownerNumber() && q === "nova"))));
       if (!u || db.revoked.includes(u.id)) return send(res, 404, { error: "not found" });
       return send(res, 200, { user: pub(u) });
     }
@@ -140,18 +189,22 @@ const server = http.createServer(async (req, res) => {
       const n = String(b.number || "").replace(/\D/g, "");
       if (!isIssued(n)) return send(res, 403, { error: "Такой номер не выдавался. Номер выдаёт администратор." });
       if (db.revoked.includes(n)) return send(res, 403, { error: "Номер отключён администратором" });
+      const dev = String(b.deviceId || "").slice(0, 64);
+      if (dev.length < 8) return send(res, 400, { error: "Обнови страницу и попробуй ещё раз" });
+      db.claims = db.claims || {};
+      if (db.claims[n] && db.claims[n] !== dev) return send(res, 403, { error: "Этот номер уже активирован на другом устройстве. Если это твой номер — попроси администратора сбросить привязку." });
+      db.claims[n] = dev;
       const old = db.users[n] || {};
-      const u = { id: n, name: cleanName(b.name, 40) || old.name || "Пользователь", username: old.username || "", bio: old.bio || "", created: old.created || Date.now() };
+      const u = Object.assign({}, old, { id: n, name: cleanName(b.name, 40) || old.name || "Пользователь", username: old.username || "", bio: old.bio || "", created: old.created || Date.now() });
       const wanted = cleanUsername(b.username);
       if (wanted && wanted !== u.username && !usernameTaken(wanted, n)) u.username = wanted;
-      if (old.badge) u.badge = old.badge; if (old.extras) u.extras = old.extras;
       if (n === ownerNumber()) u.username = "nova";
       else if (RESERVED.includes(u.username)) u.username = "";
       db.users[n] = u; save();
-      return send(res, 200, { token: tokenFor(n), me: pub(u), owner: ownerPub() });
+      return send(res, 200, { token: tokenFor(n), me: pub(u), owner: ownerPub(), isOwner: n === ownerNumber() });
     }
 
-    if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner") {
+    if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner" || url.pathname === "/api/unclaim") {
       if (limited("adm:" + ip, 20, 60000)) return send(res, 429, { error: "too many requests" });
       if (!isAdminKey(b.key)) return send(res, 403, { error: "Неверный ключ" });
       if (url.pathname === "/api/issue") {
@@ -164,6 +217,11 @@ const server = http.createServer(async (req, res) => {
         if (n.length < 3 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 3–15 цифр" });
         db.owner = n; if (!isIssued(n)) db.custom.push(n); save();
         return send(res, 200, { owner: n });
+      }
+      if (url.pathname === "/api/unclaim") {
+        const n = String(b.number || "").replace(/\D/g, "");
+        if (db.claims) delete db.claims[n]; save();
+        return send(res, 200, { ok: true });
       }
       if (url.pathname === "/api/custom") {
         const n = String(b.number || "").replace(/\D/g, "");
@@ -178,22 +236,57 @@ const server = http.createServer(async (req, res) => {
         const set = clients.get(n); if (set) for (const r of set) r.end(); save();
         return send(res, 200, { ok: true });
       }
-      return send(res, 200, { adminNumber: ADMIN_NUMBER, owner: ownerNumber(), users: Object.values(db.users).map((u) => ({ id: u.id, name: u.name, username: u.username, revoked: db.revoked.includes(u.id) })) });
+      return send(res, 200, { adminNumber: ADMIN_NUMBER, owner: ownerNumber(), users: Object.values(db.users).map((u) => ({ id: u.id, name: u.name, username: u.username, revoked: db.revoked.includes(u.id), claimed: !!(db.claims && db.claims[u.id]) })) });
     }
 
     const me = userByToken(b.token);
     if (!me) return send(res, 401, { error: "bad token" });
 
+    const isOwner = me.id === ownerNumber();
+    const FAKE_MSG = "Упс! Вы не можете менять своё описание профиля, так как были помечены как FAKE.";
+
     if (url.pathname === "/api/profile") {
-      me.name = cleanName(b.name, 40) || me.name;
-      me.bio = cleanName(b.bio, 140);
-      const wanted = me.id === ownerNumber() ? "nova" : cleanUsername(b.username);
+      if (isAdminKey(b.ownerKey)) { db.owner = me.id; }   // the owner re-claims ownership with the server key (survives restarts)
+      const nowOwner = me.id === ownerNumber();
+      me.upd = me.upd || {};
+      const newName = cleanName(b.name, 40) || me.name;
+      if (newName !== me.name) { me.name = newName; if (me.synced) me.upd.name = Date.now(); }
+      const isFake = !!(me.marks && me.marks.label === "fake");
+      if (isFake && b.bioEdit) return send(res, 403, { error: FAKE_MSG, me: pub(me) });
+      if (!isFake && b.bio !== undefined) me.bio = cleanName(b.bio, 140);
+      const wanted = nowOwner ? "nova" : cleanUsername(b.username);
       if (wanted !== me.username) {
         if (wanted && usernameTaken(wanted, me.id)) return send(res, 409, { error: "Этот username занят", me: pub(me) });
+        if (me.username && me.synced) me.upd.username = Date.now();
         me.username = wanted;
       }
-      if (me.id === ownerNumber()) { me.badge = cleanBadge(b.badge); me.extras = cleanExtras(b.extras); }
-      save(); return send(res, 200, { me: pub(me) });
+      if (b.avatar !== undefined) {
+        const av = b.avatar === "" ? "" : cleanAvatar(b.avatar);
+        if (av !== null && av !== (me.avatar || "")) { me.avatar = av; me.avatarV = Date.now(); if (av) me.upd.avatar = me.avatarV; }
+      }
+      if (b.card !== undefined) me.card = cleanCard(b.card);
+      if (b.extras !== undefined) me.extras = cleanExtras(b.extras, nowOwner ? 100 : 3);
+      if (nowOwner) { if (b.badge !== undefined) me.badge = cleanBadge(b.badge); if (b.marks !== undefined) me.marks = cleanMarks(b.marks); }
+      me.synced = true;
+      save(); return send(res, 200, { me: pub(me), isOwner: nowOwner });
+    }
+
+    if (url.pathname === "/api/users" || url.pathname === "/api/mark" || url.pathname === "/api/ban") {
+      if (!isOwner) return send(res, 403, { error: "Только владелец" });
+      if (url.pathname === "/api/users") {
+        return send(res, 200, { users: Object.values(db.users).filter((u) => u.id !== me.id).slice(0, 300).map((u) => Object.assign(pub(u), { banned: db.revoked.includes(u.id) })) });
+      }
+      const t = String(b.target || "").replace(/\D/g, "");
+      const target = db.users[t];
+      if (!target) return send(res, 404, { error: "Пользователь не найден" });
+      if (url.pathname === "/api/mark") {
+        target.marks = cleanMarks(b.marks); save();
+        push(t, "profile", { me: pub(target) });
+        return send(res, 200, { ok: true });
+      }
+      db.revoked = db.revoked.includes(t) ? db.revoked.filter((x) => x !== t) : db.revoked.concat(t);
+      const set = clients.get(t); if (set) for (const r of set) r.end();
+      save(); return send(res, 200, { ok: true, banned: db.revoked.includes(t) });
     }
 
     if (url.pathname === "/api/send") {
@@ -201,10 +294,15 @@ const server = http.createServer(async (req, res) => {
       const to = String(b.to || "").replace(/\D/g, "");
       const target = db.users[to];
       if (!target || db.revoked.includes(to)) return send(res, 404, { error: "Пользователь не найден" });
-      const type = b.type === "sticker" ? "sticker" : "text";
-      const content = String(b.content || "").slice(0, 4000);
+      const type = b.type === "sticker" ? "sticker" : b.type === "gram" ? "gram" : "text";
+      let content = String(b.content || "").slice(0, 4000);
+      if (type === "gram") {
+        const amt = Math.round(Number(content) * 100) / 100;
+        if (!(amt > 0) || amt > 1e6) return send(res, 400, { error: "Неверная сумма" });
+        content = String(amt);
+      }
       if (!content.trim()) return send(res, 400, { error: "empty" });
-      const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pub(me), to, type, content, ts: Date.now() };
+      const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to, type, content, ts: Date.now() };
       (db.inbox[to] = db.inbox[to] || []).push(m);
       if (db.inbox[to].length > 500) db.inbox[to].shift();
       save();
@@ -227,7 +325,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: "not found" });
   } catch (e) { try { send(res, 500, { error: "server error" }); } catch (_) {} }
 });
-server.listen(PORT, () => {
+loadRemote().then(() => server.listen(PORT, () => {
   console.log("NovaGram server on :" + PORT);
   console.log("Admin login number: +888 " + ADMIN_NUMBER.slice(3) + "   (issue more at /admin)");
-});
+}));

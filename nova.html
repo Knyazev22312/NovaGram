@@ -115,6 +115,15 @@
     color: transparent;
     animation: shimmerText 3.2s linear infinite;
   }
+  @keyframes cardIn {
+    0% { opacity: 0; transform: translateY(-34vh) scale(0.22) rotate(-62deg); }
+    55% { opacity: 1; transform: translateY(1.5%) scale(1.05) rotate(5deg); }
+    78% { transform: scale(0.99) rotate(-1.5deg); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes cardFade { from { opacity: 0; } to { opacity: 1; } }
+  .card-in { animation: cardIn 0.75s cubic-bezier(0.22, 0.9, 0.3, 1) both; }
+  .card-fade { animation: cardFade 0.25s ease-out both; }
   .user-grad {
     background-image: linear-gradient(90deg, #22d3ee, #8b5cf6, #22d3ee);
     background-size: 200% 100%;
@@ -122,12 +131,19 @@
     color: transparent; -webkit-text-fill-color: transparent;
     animation: shimmerText 3.5s linear infinite;
   }
+  .official-shimmer {
+    background-image: linear-gradient(90deg, #38bdf8, #2563eb, #7dd3fc, #2563eb, #38bdf8);
+    background-size: 250% 100%;
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent; -webkit-text-fill-color: transparent;
+    animation: shimmerText 4s linear infinite;
+  }
   .shimmer-bg {
     background-size: 300% 300% !important;
     animation: bgFlow 6s ease infinite;
   }
   @media (prefers-reduced-motion: reduce) {
-    .animate-aurora-a, .animate-aurora-b, .animate-pulse-glow, .animate-toast-in, .shimmer-text, .shimmer-bg, .heart-burst-anim, .sticker-pop, .craft-label, .perm-neon, .craft-fly, .craft-burst, .craft-twinkle, .craft-aura, .gift-float, .gift-shine, .dice-roll, .user-grad {
+    .animate-aurora-a, .animate-aurora-b, .animate-pulse-glow, .animate-toast-in, .shimmer-text, .shimmer-bg, .heart-burst-anim, .sticker-pop, .craft-label, .perm-neon, .craft-fly, .craft-burst, .craft-twinkle, .craft-aura, .gift-float, .gift-shine, .dice-roll, .user-grad, .official-shimmer, .card-in, .card-fade {
       animation: none !important;
     }
   }
@@ -1416,7 +1432,7 @@ const BADGE_TYPES = [
   { id: "premium", label: "Premium", icon: IconGem, color: "#EC4899", gradient: "gold", description: "Оформлена подписка NovaGram Premium." },
   { id: "beta", label: "Тестировщик", icon: IconFlask, color: "#22D3EE", description: "Участвует в тестировании новых функций NovaGram." },
   { id: "top", label: "Топ-участник", icon: IconCrown, color: "#F97316", description: "Один из самых активных участников NovaGram." },
-  { id: "scam", label: "SCAM", icon: IconAlertTriangle, color: "#EF4444", description: "Аккаунт помечен NovaGram как SCAM." },
+  { id: "scam", label: "SCAM", icon: IconAlertTriangle, color: "#FF1F1F", description: "⚠ Аккаунт помечен NovaGram как SCAM ⚠" },
   { id: "confirmed", label: "Подтверждён", icon: IconCheck, color: "#1E3A8A", gradient: "navy", description: "Аккаунт подтверждён." },
   { id: "devverified", label: "Верификация разработчика", icon: IconShieldCheck, color: "#06B6D4", gradient: "prism", description: "Аккаунт верифицирован разработчиком NovaGram :3" },
   { id: "media", label: "Медиа", icon: IconCamera, color: "#0EA5E9", description: "Представитель СМИ или медиапроекта, сотрудничающего с NovaGram." },
@@ -1433,6 +1449,115 @@ const BADGE_TYPES = [
 function avatarColorFor(chat) {
   const idx = typeof chat.id === "number" ? chat.id : 0;
   return AVATAR_COLORS[idx % AVATAR_COLORS.length];
+}
+
+/* ---------- network profiles: remote avatars, info card, service messages, admin person picker ---------- */
+const FAKE_BIO = "Этот аккаунт выдаёт себя за официальный, будьте предельно аккуратны!";
+const FAKE_ERR = "Упс! Вы не можете менять своё описание профиля, так как были помечены как FAKE.";
+const MONTHS_NOM = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const PHONE_COUNTRIES = [
+  ["888", "🌐", "Анонимный номер"], ["380", "🇺🇦", "Украина"], ["375", "🇧🇾", "Беларусь"], ["373", "🇲🇩", "Молдова"], ["374", "🇦🇲", "Армения"],
+  ["995", "🇬🇪", "Грузия"], ["998", "🇺🇿", "Узбекистан"], ["48", "🇵🇱", "Польша"], ["49", "🇩🇪", "Германия"], ["44", "🇬🇧", "Великобритания"],
+  ["90", "🇹🇷", "Турция"], ["7", "🇷🇺", "Россия"], ["1", "🇺🇸", "США"],
+];
+function countryOf(num) {
+  const n = String(num || "");
+  const hit = PHONE_COUNTRIES.find((c) => n.indexOf(c[0]) === 0);
+  return hit ? { flag: hit[1], name: hit[2] } : { flag: "🌐", name: "Не определена" };
+}
+function avatarStyle(c) {
+  return c && c.avatar ? { backgroundImage: "url(" + c.avatar + ")", backgroundSize: "cover", backgroundPosition: "center" } : undefined;
+}
+function avatarLetter(c) {
+  return c && c.avatar ? "" : String((c && c.name) || "?").charAt(0).toUpperCase();
+}
+function agoShort(ts) {
+  const d = Math.floor(Math.max(0, Date.now() - ts) / 86400000);
+  if (d >= 30) { const m = Math.floor(d / 30); return m <= 1 ? "месяц назад" : m + " " + ruPlural(m, "месяц", "месяца", "месяцев") + " назад"; }
+  return createdAgoText(ts);
+}
+function ServiceRow({ m }) {
+  return (
+    <div className="flex justify-center">
+      <span className="px-3 py-1 rounded-full text-xs text-slate-200 text-center" style={{ background: "rgba(15,23,42,0.6)" }}>{m.content} {agoShort(m.ts || Date.now())}</span>
+    </div>
+  );
+}
+function ChatInfoCard({ chat }) {
+  const official = !!(chat.marks && chat.marks.label === "check");
+  const co = countryOf(chat.remoteId);
+  const d = chat.created ? new Date(chat.created) : null;
+  const reg = d ? MONTHS_NOM[d.getMonth()] + " " + d.getFullYear() : "—";
+  const InfoIcon = ({ color }) => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className="shrink-0"><circle cx="12" cy="12" r="10" fill={color} /><rect x="11" y="10.5" width="2" height="6.5" rx="1" fill="#0f172a" /><circle cx="12" cy="7.6" r="1.25" fill="#0f172a" /></svg>
+  );
+  return (
+    <div className="flex justify-center pb-2">
+      <div className="w-[17.5rem] max-w-full rounded-3xl px-5 py-4 text-center" style={{ background: "rgba(15,23,42,0.6)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}>
+        <p className="text-white font-semibold text-base truncate">{chat.name}</p>
+        <p className="text-slate-300 text-sm mt-1.5">Не в контактах</p>
+        <div className="mt-3 space-y-1.5 text-sm">
+          <div className="flex justify-center items-baseline gap-2"><span className="text-slate-400">Страна телефона</span><span className="text-white">{co.flag} {co.name}</span></div>
+          <div className="flex justify-center items-baseline gap-2"><span className="text-slate-400">Регистрация</span><span className="text-white">{reg}</span></div>
+        </div>
+        <div className="mt-3 flex items-center justify-center gap-1.5 text-sm">
+          {official
+            ? (<React.Fragment><InfoIcon color="#38bdf8" /><span className="official-shimmer font-medium">Официальный аккаунт</span></React.Fragment>)
+            : (<React.Fragment><InfoIcon color="#94a3b8" /><span className="text-slate-400">Не официальный аккаунт</span></React.Fragment>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+function PersonAvatar({ p, size }) {
+  const sz = size || 40;
+  const idx = Number(String(p.key).slice(-3)) || 0;
+  return (
+    <div className={"rounded-full flex items-center justify-center text-white font-medium shrink-0 " + AVATAR_COLORS[idx % AVATAR_COLORS.length]}
+      style={{ width: sz, height: sz, fontSize: sz * 0.4, ...(avatarStyle(p) || {}) }}>
+      {p.avatar ? "" : String(p.name || "?").charAt(0).toUpperCase()}
+    </div>
+  );
+}
+function PersonPickerSheet({ open, onClose, people, selected, onSelect, accent }) {
+  const [q, setQ] = useState("");
+  useEffect(() => { if (open) setQ(""); }, [open]);
+  if (!open) return null;
+  const ql = q.trim().toLowerCase().replace(/^@/, "");
+  const list = (people || []).filter((p) => !ql || String(p.name).toLowerCase().includes(ql) || String(p.username || "").toLowerCase().includes(ql) || String(p.key).includes(ql));
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-[80] flex flex-col justify-end card-fade" style={{ background: "rgba(2,6,23,0.7)" }} onClick={onClose}>
+      <div className="mx-auto w-full max-w-md rounded-t-3xl border-t border-slate-700 bg-slate-900 flex flex-col" style={{ maxHeight: "82vh" }} onClick={(e) => e.stopPropagation()}>
+        <div className="flex justify-center pt-2.5"><span className="w-10 h-1 rounded-full bg-slate-700" /></div>
+        <div className="flex items-center justify-between px-5 pt-3 pb-2">
+          <h3 className="font-display text-lg font-semibold text-white">Кому выдать</h3>
+          <button onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800">✕</button>
+        </div>
+        <div className="px-4 pb-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск: имя, @юзернейм или номер" autoFocus
+            className="w-full rounded-xl px-4 py-2.5 bg-slate-800 border border-slate-700 focus:border-cyan-500 text-white text-sm outline-none placeholder-slate-500" />
+        </div>
+        <div className="overflow-y-auto pb-5 px-2">
+          {list.map((p) => {
+            const on = String(p.key) === String(selected);
+            return (
+              <button key={p.key} onClick={() => { onSelect(String(p.key)); onClose(); }}
+                className={"w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors " + (on ? "bg-slate-800" : "hover:bg-slate-800/70")}>
+                <PersonAvatar p={p} size={44} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-white text-sm font-medium truncate">{p.name}{p.banned ? " · забанен" : ""}</p>
+                  <p className="text-xs text-slate-500 truncate">{p.sub}</p>
+                </div>
+                {on && <span className="w-6 h-6 rounded-full flex items-center justify-center shrink-0" style={{ background: accentGradient(accent, 135) }}><IconCheck className="w-3.5 h-3.5 text-white" /></span>}
+              </button>
+            );
+          })}
+          {list.length === 0 && <p className="text-center text-slate-500 text-sm py-8">Никого не найдено</p>}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
 }
 
 /* ---------- exteraGram-inspired: relative "last seen" time ---------- */
@@ -2358,8 +2483,8 @@ function ExtraUsernameChips({ items, accent, onOpen, center }) {
 }
 function ExtraUsernameCard({ item, accent, editable, onSaveValue, onDelete, onClose }) {
   const [val, setVal] = useState(String(item.value || 0));
-  return (
-    <div className="absolute inset-0 z-50 flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.65)" }} onClick={onClose}>
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-[60] flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.65)" }} onClick={onClose}>
       <div className="w-full rounded-t-3xl border-t border-slate-800 bg-slate-900 px-5 pt-5 pb-7" onClick={(e) => e.stopPropagation()}>
         <div className="w-10 h-1 rounded-full bg-slate-700 mx-auto mb-4" />
         <p className="text-center text-2xl font-display font-semibold" style={{ color: accent.c1 }}>@{item.name}</p>
@@ -2389,130 +2514,218 @@ function ExtraUsernameCard({ item, accent, editable, onSaveValue, onDelete, onCl
         )}
         <button onClick={onClose} className="w-full mt-3 py-2.5 rounded-xl text-sm text-slate-300 bg-slate-800 hover:bg-slate-700">Закрыть</button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
-/* ---------- Gram Wallet card: balance, receive / history / design ---------- */
+/* ---------- Gram card (like Telegram's wallet card): "Баланс" pill in a profile -> card flies in over a blurred screen ---------- */
 const GRAM_START = 5;
+const GRAM_USD = 0.7627;
 const WALLET_DESIGNS = [
-  { id: "ocean", name: "Океан", bg: "linear-gradient(135deg,#38bdf8 0%,#2563eb 55%,#1e3a8a 100%)" },
-  { id: "violet", name: "Фиолет", bg: "linear-gradient(135deg,#a78bfa 0%,#7c3aed 55%,#312e81 100%)" },
-  { id: "sunset", name: "Закат", bg: "linear-gradient(135deg,#fb923c 0%,#e11d48 55%,#7c2d12 100%)" },
-  { id: "emerald", name: "Изумруд", bg: "linear-gradient(135deg,#34d399 0%,#059669 55%,#064e3b 100%)" },
-  { id: "rose", name: "Роза", bg: "linear-gradient(135deg,#f9a8d4 0%,#db2777 55%,#831843 100%)" },
-  { id: "gold", name: "Золото", bg: "linear-gradient(135deg,#fde68a 0%,#d97706 55%,#78350f 100%)" },
-  { id: "onyx", name: "Оникс", bg: "linear-gradient(135deg,#475569 0%,#1e293b 55%,#020617 100%)" },
-  { id: "aurora", name: "Аврора", bg: "linear-gradient(135deg,#22d3ee 0%,#8b5cf6 50%,#ec4899 100%)" },
+  { id: "blue", name: "Синяя" },
+  { id: "graphite", name: "Графит" },
 ];
-function GramCoin({ size = 28 }) {
+const CARD_EMOJI_PALETTE = ["🎁","🧸","🐸","🐙","🦄","🐱","🐶","🦊","🐼","🐵","🔥","⭐","💎","👑","🚀","🌙","🍀","🎂","💖","🌸","🍩","⚡","🎮","🏆","🌈","🦋","🍓","🎃","👻","🐲","🦁","🐧","🍒","🎲","💍","🪙","🧿","🎈","🎉","🥇"];
+const MAX_CARD_EMOJIS = 5;
+function walletCardStyle(id) {
+  if (id === "graphite") {
+    return {
+      background: "linear-gradient(135deg, rgba(150,154,160,0.62) 0%, rgba(84,88,94,0.80) 52%, rgba(50,53,58,0.90) 100%)",
+      border: "1px solid rgba(255,255,255,0.16)",
+      boxShadow: "0 26px 50px -22px rgba(0,0,0,0.9), inset 0 1px 0 rgba(255,255,255,0.20)",
+    };
+  }
+  return {
+    background: "radial-gradient(ellipse at 48% 52%, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0) 58%), conic-gradient(from 200deg at 50% 50%, #0a7cf0, #3aa9ff, #0a6fe0, #52b7ff, #0a7cf0)",
+    boxShadow: "0 26px 50px -22px rgba(10,124,240,0.75), inset 0 1px 0 rgba(255,255,255,0.35)",
+  };
+}
+function formatGramShort(v) {
+  const n = Math.round((Number(v) || 0) * 100) / 100;
+  return n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+function formatFiat(v) {
+  const n = (Number(v) || 0) * GRAM_USD;
+  const [i, f] = n.toFixed(2).split(".");
+  return i.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + "," + f + " $";
+}
+function pseudoAddress(seed) {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
+  const str = String(seed || "nova");
+  let h = 2166136261, out = "UQ";
+  for (let i = 0; i < 46; i++) {
+    h ^= (str.charCodeAt(i % str.length) || 7) + i * 31;
+    h = Math.imul(h, 16777619) >>> 0;
+    out += chars[h % chars.length];
+  }
+  return out.match(/.{1,4}/g);
+}
+function DiamondIcon({ size = 18, color = "#fff" }) {
   return (
-    <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0"
-      style={{ width: size, height: size, fontSize: size * 0.55, background: "linear-gradient(135deg,rgba(255,255,255,0.45),rgba(255,255,255,0.12))", border: "1.5px solid rgba(255,255,255,0.55)" }}>
-      ◈
-    </span>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+      <path d="M6 3h12l4 6-10 12L2 9l4-6z" fill="rgba(255,255,255,0.22)" />
+      <path d="M2 9h20M9 3l-2 6 5 12 5-12-2-6" />
+    </svg>
   );
 }
-function GramWalletCard({ balance, design, onDesign, address, createdAt, onCopy, accent, isAdmin, onGrant }) {
-  const [sheet, setSheet] = useState(null); // "receive" | "history" | "design"
-  const d = WALLET_DESIGNS.find((x) => x.id === design) || WALLET_DESIGNS[0];
-  const shown = (address || "").replace(/\D/g, "");
-  const masked = shown ? "•••• " + shown.slice(-4) : "•••• ••••";
-  const whole = Math.floor(balance);
-  const frac = String(Math.round((balance - whole) * 100)).padStart(2, "0");
+function QrGlyph({ size = 22 }) {
   return (
-    <div className="mx-4 mt-4">
-      <div className="relative overflow-hidden rounded-3xl px-5 pt-4 pb-5 text-white" style={{ background: d.bg, boxShadow: "0 18px 40px -18px rgba(0,0,0,0.7)" }}>
-        <div className="absolute -top-10 -right-8 w-44 h-44 rounded-full" style={{ background: "rgba(255,255,255,0.12)" }} />
-        <div className="absolute -bottom-16 -left-10 w-52 h-52 rounded-full" style={{ background: "rgba(255,255,255,0.08)" }} />
-        <div className="relative flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <GramCoin size={26} />
-            <span className="text-sm font-semibold tracking-wide">Wallet</span>
-          </div>
-          <span className="text-[11px] font-medium px-2.5 py-1 rounded-full" style={{ background: "rgba(255,255,255,0.18)" }}>NovaGram</span>
-        </div>
-        <div className="relative mt-6">
-          <p className="text-xs opacity-75">Баланс</p>
-          <p className="mt-0.5 flex items-baseline gap-1.5">
-            <span className="text-4xl font-semibold font-display leading-none">{whole}</span>
-            <span className="text-xl font-medium opacity-80 leading-none">.{frac}</span>
-            <span className="text-sm font-semibold opacity-90 ml-1">GRAM</span>
-          </p>
-        </div>
-        <div className="relative mt-5 flex items-center justify-between text-[11px] opacity-80">
-          <span className="font-mono tracking-widest">{masked}</span>
-          <span>Gram Wallet</span>
-        </div>
-      </div>
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        {[
-          { id: "receive", label: "Получить", icon: "↓" },
-          { id: "history", label: "История", icon: "☰" },
-          { id: "design", label: "Дизайн", icon: "✦" },
-        ].map((b) => (
-          <button key={b.id} onClick={() => setSheet(b.id)}
-            className="rounded-2xl border border-slate-800 py-2.5 flex flex-col items-center gap-0.5 hover:bg-slate-800/70 transition-colors" style={{ backgroundColor: "rgba(30,41,59,0.45)" }}>
-            <span className="text-base leading-none" style={{ color: accent.c1 }}>{b.icon}</span>
-            <span className="text-[11px] text-slate-300">{b.label}</span>
-          </button>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="1.8" strokeLinecap="round">
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><path d="M14 14h2.5v2.5M20.5 14v.01M14 20.5h.01M17 20.5h3.5V18" />
+    </svg>
+  );
+}
+function GramBalancePill({ gram, onOpen }) {
+  return (
+    <button onClick={onOpen} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs border border-slate-700/80 hover:brightness-125 transition-all" style={{ backgroundColor: "rgba(30,41,59,0.55)" }}>
+      <span className="text-slate-400">Баланс:</span>
+      <DiamondIcon size={14} color="#7dd3fc" />
+      <span className="text-white font-semibold">{formatGramShort(gram)}</span>
+      <span className="text-slate-500">›</span>
+    </button>
+  );
+}
+function GramCard({ design, emojis, gram, name, seed, onQr }) {
+  const cols = pseudoAddress(seed);
+  const em = (emojis || []).slice(0, MAX_CARD_EMOJIS);
+  const emSize = em.length > 3 ? 30 : 40;
+  return (
+    <div className="relative rounded-[22px] overflow-hidden text-white card-in" style={{ width: "min(88%, 340px)", aspectRatio: "1.62 / 1", ...walletCardStyle(design), backdropFilter: "blur(12px)" }}>
+      {design === "graphite" && <div className="absolute inset-0 opacity-[0.07]" style={{ backgroundImage: "radial-gradient(circle at 12px 12px, #fff 2px, transparent 2.5px)", backgroundSize: "28px 28px" }} />}
+      <span className="absolute text-[11px] opacity-70" style={{ left: "14%", top: "52%" }}>+</span>
+      <span className="absolute text-[11px] opacity-60" style={{ left: "58%", top: "66%" }}>+</span>
+      <span className="absolute text-[9px] opacity-50" style={{ left: "6%", top: "82%" }}>+</span>
+      <span className="absolute text-[10px] opacity-60" style={{ left: "70%", top: "12%" }}>+</span>
+      <div className="absolute left-0 right-0 flex items-end justify-center gap-1" style={{ top: "3%", height: "34%" }}>
+        {em.map((e, i) => (
+          <span key={i} className="leading-none" style={{ fontSize: emSize, filter: "drop-shadow(0 4px 6px rgba(0,0,0,0.35))", transform: "rotate(" + ((i % 2 ? 1 : -1) * 4) + "deg)" }}>{e}</span>
         ))}
       </div>
-      {isAdmin && (
-        <button onClick={() => { const v = window.prompt("Сколько GRAM выдать себе? (можно отрицательное число)", "10"); const n = Number(v); if (v !== null && isFinite(n) && n !== 0) onGrant(n); }}
-          className="w-full mt-2 py-2 rounded-xl text-xs text-slate-400 border border-dashed border-slate-700 hover:text-slate-200">
-          🛡 Выдать GRAM (админ)
-        </button>
-      )}
-
+      <div className="absolute" style={{ left: "7%", top: "40%" }}>
+        <div className="flex items-center gap-2">
+          <DiamondIcon size={24} />
+          <span className="font-semibold leading-none whitespace-nowrap" style={{ fontSize: 26 }}>{formatGramShort(gram)}</span>
+          <span className="font-semibold leading-none opacity-80" style={{ fontSize: 22 }}>GRAM</span>
+        </div>
+        <p className="mt-1.5 text-[13px] font-medium" style={{ color: "#67e8f9", textShadow: "0 1px 2px rgba(0,0,0,0.25)" }}>{formatFiat(gram)}</p>
+      </div>
+      <span className="absolute font-semibold tracking-wide uppercase truncate" style={{ left: "7%", bottom: "9%", fontSize: 12, maxWidth: "58%" }}>{name}</span>
+      <button onClick={onQr} className="absolute rounded-lg flex items-center justify-center" style={{ right: "15%", top: "46%", width: 46, height: 40, background: "rgba(255,255,255,0.92)", boxShadow: "0 4px 10px rgba(0,0,0,0.25)" }}>
+        <QrGlyph />
+      </button>
+      <div className="absolute top-3 bottom-3 flex gap-1" style={{ right: 8 }}>
+        {[cols.slice(0, 6), cols.slice(6, 12)].map((c, i) => (
+          <span key={i} className="font-mono opacity-50 whitespace-nowrap" style={{ writingMode: "vertical-rl", fontSize: 7.5, letterSpacing: "0.12em", lineHeight: 1.1 }}>{c.join(" ")}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+function GramCardOverlay({ card, name, seed, isMine, onClose, accent, onCopy, onSend, myBalance, onChangeDesign, onChangeEmojis, isAdmin, onGrant }) {
+  const [sheet, setSheet] = useState(null); // "send" | "edit"
+  const [amount, setAmount] = useState("");
+  const [custom, setCustom] = useState("");
+  const gram = Number(card.gram) || 0;
+  const amt = Number(amount) || 0;
+  const canSend = amt > 0 && amt <= myBalance;
+  const emojis = card.emojis || [];
+  function toggleEmoji(e) {
+    if (emojis.includes(e)) onChangeEmojis(emojis.filter((x) => x !== e));
+    else if (emojis.length < MAX_CARD_EMOJIS) onChangeEmojis([...emojis, e]);
+  }
+  function addCustom() {
+    const v = custom.trim();
+    if (!v || v.length > 8 || !/\p{Extended_Pictographic}/u.test(v) || emojis.length >= MAX_CARD_EMOJIS) return;
+    onChangeEmojis([...emojis, v]);
+    setCustom("");
+  }
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-[60] flex flex-col items-center card-fade" style={{ backgroundColor: "rgba(8,10,14,0.74)", backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)" }} onClick={onClose}>
+      <p className="mt-16 text-center text-sm text-slate-300 px-8">
+        {isMine ? (gram > 0 ? "Твой баланс в Gram Wallet" : "У тебя пока нет GRAM") : (gram > 0 ? "У " + name + " " + formatGramShort(gram) + " GRAM" : "У " + name + " пока нет GRAM")}
+      </p>
+      <div className="flex-1 w-full flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+        <GramCard design={card.design} emojis={emojis} gram={gram} name={name} seed={seed} onQr={() => onCopy && onCopy("+" + String(seed || "").replace(/\D/g, ""))} />
+      </div>
+      <div className="w-full flex flex-col items-center gap-2 pb-8" onClick={(e) => e.stopPropagation()}>
+        {isMine ? (
+          <button onClick={() => setSheet("edit")} className="flex items-center gap-2 rounded-full px-6 py-3 text-white text-sm font-semibold" style={{ background: "linear-gradient(90deg,#22d3ee,#0ea5e9)", boxShadow: "0 10px 24px -10px rgba(14,165,233,0.8)" }}>
+            ✦ Изменить карточку
+          </button>
+        ) : (
+          <button onClick={() => setSheet("send")} className="flex items-center gap-2 rounded-full px-6 py-3 text-white text-sm font-semibold" style={{ background: "linear-gradient(90deg,#22d3ee,#0ea5e9)", boxShadow: "0 10px 24px -10px rgba(14,165,233,0.8)" }}>
+            <DiamondIcon size={16} /> Отправить деньги
+          </button>
+        )}
+      </div>
       {sheet && (
-        <div className="absolute inset-0 z-50 flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.65)" }} onClick={() => setSheet(null)}>
-          <div className="w-full rounded-t-3xl border-t border-slate-800 bg-slate-900 px-5 pt-5 pb-7 max-h-[80%] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="absolute inset-0 z-10 flex items-end" style={{ backgroundColor: "rgba(2,6,23,0.55)" }} onClick={(e) => { e.stopPropagation(); setSheet(null); }}>
+          <div className="w-full rounded-t-3xl border-t border-slate-800 bg-slate-900 px-5 pt-5 pb-7 max-h-[82%] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="w-10 h-1 rounded-full bg-slate-700 mx-auto mb-4" />
-            {sheet === "receive" && (
-              <div className="text-center">
-                <p className="text-white font-semibold">Получить GRAM</p>
-                <p className="text-xs text-slate-500 mt-1">Твой адрес в Gram Wallet — это номер аккаунта</p>
-                <p className="mt-4 text-lg font-mono text-white break-all">+{shown || "—"}</p>
-                <button onClick={() => { onCopy("+" + shown); setSheet(null); }} className="mt-4 w-full py-2.5 rounded-xl font-medium text-white" style={{ background: accentGradient(accent, 90) }}>Скопировать адрес</button>
-              </div>
-            )}
-            {sheet === "history" && (
+            {sheet === "send" && (
               <div>
-                <p className="text-white font-semibold mb-3">История</p>
-                <div className="flex items-center gap-3 py-2">
-                  <span className="w-9 h-9 rounded-full flex items-center justify-center bg-emerald-950 text-emerald-400">↓</span>
-                  <span className="flex-1 min-w-0">
-                    <p className="text-sm text-white">Приветственный бонус</p>
-                    <p className="text-xs text-slate-500">{createdAgoText(createdAt)}</p>
-                  </span>
-                  <span className="text-sm font-semibold text-emerald-400">+{GRAM_START} GRAM</span>
+                <p className="text-white font-semibold">Отправить GRAM → {name}</p>
+                <p className="text-xs text-slate-500 mt-1">Твой баланс: {formatGramShort(myBalance)} GRAM. Это внутренняя валюта NovaGram.</p>
+                <div className="flex items-center rounded-xl px-4 border border-slate-700 mt-4 bg-slate-800/60">
+                  <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, "").slice(0, 9))} placeholder="0" className="w-full py-3 bg-transparent text-white outline-none text-lg" />
+                  <span className="text-sm text-slate-500">GRAM</span>
                 </div>
-              </div>
-            )}
-            {sheet === "design" && (
-              <div>
-                <p className="text-white font-semibold mb-3">Дизайн карточки</p>
-                <div className="grid grid-cols-4 gap-2.5">
-                  {WALLET_DESIGNS.map((x) => (
-                    <button key={x.id} onClick={() => { onDesign(x.id); }} className="flex flex-col items-center gap-1">
-                      <span className="w-full h-14 rounded-xl block" style={{ background: x.bg, boxShadow: x.id === d.id ? "0 0 0 2px " + accent.c1 : "none" }} />
-                      <span className="text-[10px] text-slate-400">{x.name}</span>
-                    </button>
+                <div className="flex gap-2 mt-2">
+                  {[1, 5, 10].map((v) => (
+                    <button key={v} onClick={() => setAmount(String(v))} className="flex-1 py-2 rounded-xl text-sm text-slate-300 bg-slate-800 hover:bg-slate-700">{v}</button>
                   ))}
                 </div>
-                <button onClick={() => setSheet(null)} className="w-full mt-5 py-2.5 rounded-xl text-sm text-slate-300 bg-slate-800">Готово</button>
+                {amt > myBalance && <p className="text-rose-400 text-xs mt-2">Недостаточно GRAM</p>}
+                <button disabled={!canSend} onClick={() => { onSend(amt); setSheet(null); onClose(); }}
+                  className={"w-full mt-4 py-3 rounded-xl font-medium " + (canSend ? "text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed")}
+                  style={canSend ? { background: "linear-gradient(90deg,#22d3ee,#0ea5e9)" } : undefined}>Отправить</button>
+              </div>
+            )}
+            {sheet === "edit" && (
+              <div>
+                <p className="text-white font-semibold mb-3">Карточка</p>
+                <div className="grid grid-cols-2 gap-2.5 mb-4">
+                  {WALLET_DESIGNS.map((d) => (
+                    <button key={d.id} onClick={() => onChangeDesign(d.id)} className="rounded-xl overflow-hidden relative h-16 flex items-end p-2 text-xs text-white font-medium"
+                      style={{ ...walletCardStyle(d.id), outline: card.design === d.id ? "2px solid " + accent.c1 : "none", outlineOffset: 2 }}>{d.name}</button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Эмодзи на карточке ({emojis.length}/{MAX_CARD_EMOJIS}) — их видят все</p>
+                <div className="flex flex-wrap gap-2 mb-3 min-h-[40px]">
+                  {emojis.length === 0 && <span className="text-xs text-slate-600">Пока пусто — выбери ниже</span>}
+                  {emojis.map((e, i) => (
+                    <button key={i} onClick={() => onChangeEmojis(emojis.filter((_, j) => j !== i))} className="w-10 h-10 rounded-xl bg-slate-800 text-2xl flex items-center justify-center hover:bg-rose-950/40" title="Убрать">{e}</button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-8 gap-1.5">
+                  {CARD_EMOJI_PALETTE.map((e) => (
+                    <button key={e} onClick={() => toggleEmoji(e)} className={"h-9 rounded-lg text-xl flex items-center justify-center " + (emojis.includes(e) ? "bg-slate-700" : "hover:bg-slate-800")}>{e}</button>
+                  ))}
+                </div>
+                <div className="flex gap-2 mt-3">
+                  <input value={custom} onChange={(e) => setCustom(e.target.value.slice(0, 8))} placeholder="Свой эмодзи" className="flex-1 min-w-0 rounded-xl px-3 py-2.5 border border-slate-700 bg-slate-800/60 text-white outline-none text-sm" />
+                  <button onClick={addCustom} className="px-4 rounded-xl text-sm font-semibold text-white" style={{ background: accentGradient(accent, 90) }}>Добавить</button>
+                </div>
+                {isAdmin && (
+                  <button onClick={() => { const v = window.prompt("Сколько GRAM выдать себе? (можно отрицательное число)", "10"); const n = Number(v); if (v !== null && isFinite(n) && n !== 0) onGrant(n); }}
+                    className="w-full mt-3 py-2 rounded-xl text-xs text-slate-400 border border-dashed border-slate-700 hover:text-slate-200">🛡 Выдать GRAM (админ)</button>
+                )}
+                <button onClick={() => setSheet(null)} className="w-full mt-4 py-2.5 rounded-xl text-sm text-slate-300 bg-slate-800">Готово</button>
               </div>
             )}
           </div>
         </div>
       )}
-    </div>
+    </div>,
+    document.body
   );
 }
 
-function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badgesByChat, customBadges, onShowBadgeInfo, notify, accent, onCompose, privacy, profile, avatarHeaderBg, onQuickTogglePin, folderOrder, hiddenFolders, messages, allChats, onUpdateChat, onDeleteChatFromList }) {
+function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badgesByChat, customBadges, onShowBadgeInfo, notify, accent, onCompose, privacy, profile, avatarHeaderBg, onQuickTogglePin, folderOrder, hiddenFolders, messages, allChats, onUpdateChat, onDeleteChatFromList, onGlobalSearch, onOpenFound }) {
   const t = useT();
+  const [found, setFound] = useState(null);
   const [chatMenu, setChatMenu] = useState(null);
   const [chatMenuDelete, setChatMenuDelete] = useState(false);
   const lpRef = useRef({ timer: null, fired: false });
@@ -2533,6 +2746,14 @@ function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badge
   function lpCancel() { clearTimeout(lpRef.current.timer); }
   const [activeFolder, setActiveFolder] = useState("all");
   const [archiveOpen, setArchiveOpen] = useState(false);
+  useEffect(() => {
+    setFound(null);
+    const q = query.trim();
+    if (!onGlobalSearch || q.replace(/^@/, "").length < 3) return;
+    let dead = false;
+    const tm = setTimeout(() => { onGlobalSearch(q).then((u) => { if (!dead) setFound(u || null); }).catch(() => {}); }, 450);
+    return () => { dead = true; clearTimeout(tm); };
+  }, [query]);
   const visibleFolders = (folderOrder || CHAT_FOLDERS.map((f) => f.id))
     .filter((id) => id === "all" || !(hiddenFolders || []).includes(id))
     .map((id) => CHAT_FOLDERS.find((f) => f.id === id))
@@ -2589,8 +2810,8 @@ function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badge
               <IconPin className="w-5 h-5 text-white" />
             </div>
           ) : (
-            <div className={"relative w-12 h-12 rounded-full flex items-center justify-center text-white font-medium " + avatarColorFor(chat)}>
-              {chat.name.charAt(0).toUpperCase()}
+            <div className={"relative w-12 h-12 rounded-full flex items-center justify-center text-white font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
+              {avatarLetter(chat)}
             </div>
           )}
           {chat.online && !chat.deleted && (!privacy || (privacy.lastSeen !== false && !privacy.ghostMode)) && (
@@ -2653,7 +2874,7 @@ function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badge
           <div className="absolute inset-0 z-50 flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.65)" }} onClick={close}>
             <div className="w-full rounded-t-3xl border-t border-slate-800 bg-slate-900 px-4 pt-4 pb-6" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center gap-3 px-1 pb-3 mb-1 border-b border-slate-800">
-                <div className={"w-10 h-10 rounded-full flex items-center justify-center text-white font-medium shrink-0 " + avatarColorFor(c)}>{c.name.charAt(0).toUpperCase()}</div>
+                <div className={"w-10 h-10 rounded-full flex items-center justify-center text-white font-medium shrink-0 " + avatarColorFor(c)} style={avatarStyle(c)}>{avatarLetter(c)}</div>
                 <p className="text-white font-semibold truncate flex-1">{chatDisplayName(c, t)}</p>
                 <button onClick={close} aria-label="Закрыть" className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0">✕</button>
               </div>
@@ -2753,14 +2974,27 @@ function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badge
         )}
         {rest.map((c) => ChatRow(c))}
 
+        {found && !(allChats || []).some((c) => c.id === Number(found.id) && folderedChats.some((x) => x.id === c.id)) && (
+          <React.Fragment>
+            <p className="font-display px-4 pb-1 pt-3 text-[11px] uppercase tracking-wide text-slate-600">Глобальный поиск</p>
+            <button onClick={() => onOpenFound(found)} className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-800 transition-colors text-left">
+              <PersonAvatar p={{ key: found.id, name: found.name, avatar: found.avatar }} size={44} />
+              <div className="flex-1 min-w-0">
+                <p className="text-white text-sm font-medium truncate">{found.name}</p>
+                <p className="text-xs text-slate-500 truncate">{found.username ? "@" + found.username : "+" + found.id}</p>
+              </div>
+            </button>
+          </React.Fragment>
+        )}
+
         {messageResults.length > 0 && (
           <React.Fragment>
             <p className="font-display px-4 pb-1 pt-3 text-[11px] uppercase tracking-wide text-slate-600">{t("chats.messagesSection", "Сообщения")}</p>
             {messageResults.map(({ chat: c, msg }) => (
               <button key={c.id + "-" + msg.id} onClick={() => onOpenChat(c.id)}
                 className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-800 transition-colors text-left">
-                <div className={"shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-medium " + avatarColorFor(c)}>
-                  {c.name.charAt(0).toUpperCase()}
+                <div className={"shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-medium " + avatarColorFor(c)} style={avatarStyle(c)}>
+                  {avatarLetter(c)}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
@@ -2774,7 +3008,7 @@ function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badge
           </React.Fragment>
         )}
 
-        {folderedChats.length === 0 && messageResults.length === 0 && (
+        {folderedChats.length === 0 && messageResults.length === 0 && !found && (
           <p className="text-center text-slate-500 text-sm mt-10">{t("chats.empty", "Ничего не найдено")}</p>
         )}
       </div>
@@ -2875,11 +3109,12 @@ function SettingsScreen({
   badgesByChat, customBadges, onShowBadgeInfo,
   isAdmin, onOpenAdmin, starsBalance, onOpenStarsStats, receivedGifts, onOpenCraft,
   pinnedGiftIds, onTogglePin,
-  gramBalance, walletDesign, onWalletDesign, walletCreatedAt, onGramGrant, onChangeExtras,
+  gramBalance, walletDesign, onWalletDesign, walletEmojis, onWalletEmojis, onGramGrant, onChangeExtras, myName,
 }) {
   const t = useT();
   const [profileTab, setProfileTab] = useState("info");
   const [extraCard, setExtraCard] = useState(null);
+  const [cardOpen, setCardOpen] = useState(false);
   const myGifts = (receivedGifts && receivedGifts.me) || [];
   const pinnedMyGifts = (pinnedGiftIds || []).map((id) => myGifts.find((e) => e.id === id)).filter(Boolean);
   function copyValue(value) {
@@ -2974,6 +3209,12 @@ function SettingsScreen({
               <ExtraUsernameChips items={profile.extraUsernames} accent={accent} center onOpen={(it) => setExtraCard(it)} />
             </div>
           )}
+          <div className="mt-3"><GramBalancePill gram={gramBalance} onOpen={() => setCardOpen(true)} /></div>
+          {cardOpen && (
+            <GramCardOverlay isMine card={{ design: walletDesign, emojis: walletEmojis, gram: gramBalance }} name={profile.name} seed={phoneLabel} accent={accent}
+              onClose={() => setCardOpen(false)} onCopy={copyValue} myBalance={gramBalance}
+              onChangeDesign={onWalletDesign} onChangeEmojis={onWalletEmojis} isAdmin={isAdmin} onGrant={onGramGrant} />
+          )}
 
           {(() => {
             const rows = buildBadgeCapsuleRows(badgesByChat.me, customBadges, accent);
@@ -3057,8 +3298,6 @@ function SettingsScreen({
           </div>
         </div>
 
-        <GramWalletCard balance={gramBalance} design={walletDesign} onDesign={onWalletDesign} address={phoneLabel} createdAt={walletCreatedAt}
-          onCopy={copyValue} accent={accent} isAdmin={isAdmin} onGrant={onGramGrant} />
         {extraCard && (
           <ExtraUsernameCard item={extraCard} accent={accent} editable={!!isAdmin}
             onSaveValue={(v) => onChangeExtras((profile.extraUsernames || []).map((x) => (x.name === extraCard.name ? { ...x, value: v } : x)))}
@@ -3167,7 +3406,7 @@ function SettingsScreen({
 
 const TAKEN_USERNAMES = ["telegram", "admin", "support", "novagram", "test", "root", "moderator", "help", "team"];
 
-function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, badgesByChat, customBadges, isAdmin, onManageBadges, onOpenProfileDesign, starsBalance, onBuyVerification, onChangeExtras }) {
+function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, badgesByChat, customBadges, isAdmin, onManageBadges, onOpenProfileDesign, starsBalance, onBuyVerification, onChangeExtras, isOwner, fakeMarked }) {
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const [xName, setXName] = useState("");
@@ -3202,6 +3441,7 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
   function addExtra() {
     const nm = xName.trim();
     const list = profile.extraUsernames || [];
+    if (!isOwner && list.length >= 3) { setXErr("Лимит — 3 дополнительных юзернейма"); return; }
     if (nm.length < 3) { setXErr("Минимум 3 символа"); return; }
     if (nm.startsWith("_") || nm.endsWith("_")) { setXErr("Нельзя ставить _ в начале и в конце"); return; }
     if (nm.toLowerCase() === (username || "").toLowerCase() || list.some((x) => x.name.toLowerCase() === nm.toLowerCase())) { setXErr("Такой юзернейм у тебя уже есть"); return; }
@@ -3230,6 +3470,7 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
       setError(t("editProfile.checkBeforeSave", "Проверьте юзернейм перед сохранением"));
       return;
     }
+    if (fakeMarked && bio.trim() !== (profile.bio || "").trim()) { setError(FAKE_ERR); return; }
     onSave({ name: name.trim() || t("editProfile.defaultName", "Новый пользователь"), username: usernameActive ? username : "", bio: bio.trim() });
   }
 
@@ -3356,7 +3597,7 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
 
           {isAdmin && (
             <div className="rounded-xl border border-slate-800 p-3" style={{ backgroundColor: "rgba(30,41,59,0.3)" }}>
-              <span className="text-xs text-slate-500 uppercase tracking-wide">Дополнительный юзернейм</span>
+              <span className="text-xs text-slate-500 uppercase tracking-wide">Дополнительный юзернейм{isOwner ? " · без лимита" : " · " + (profile.extraUsernames || []).length + "/3"}</span>
               <div className="mt-2">
                 <ExtraUsernameChips items={profile.extraUsernames || []} accent={accent} onOpen={(it) => setXCard(it)} />
               </div>
@@ -3543,8 +3784,8 @@ function BlockedUsersScreen({ chats, onUnblock, onBack, accent }) {
         ) : (
           blocked.map((c) => (
             <div key={c.id} className="flex items-center gap-3 px-4 py-3 border-b border-slate-800">
-              <div className={"w-11 h-11 rounded-full flex items-center justify-center text-white font-medium shrink-0 " + avatarColorFor(c)}>
-                {c.name.charAt(0).toUpperCase()}
+              <div className={"w-11 h-11 rounded-full flex items-center justify-center text-white font-medium shrink-0 " + avatarColorFor(c)} style={avatarStyle(c)}>
+                {avatarLetter(c)}
               </div>
               <span className="flex-1 text-sm text-white truncate">{chatDisplayName(c, t)}</span>
               <button onClick={() => onUnblock(c.id)} className="text-xs font-medium px-3 py-1.5 rounded-full border border-slate-700 text-slate-300 hover:bg-slate-800 transition-colors shrink-0">
@@ -3823,8 +4064,8 @@ function CallScreen({ chat, kind, onEnd, accent }) {
           {phase === "ringing" && (
             <span className="absolute inset-0 rounded-full animate-ping opacity-40" style={{ backgroundColor: accent.c1 }} />
           )}
-          <div className={"relative w-28 h-28 rounded-full flex items-center justify-center text-white text-4xl font-medium " + avatarColorFor(chat)}>
-            {chat.name.charAt(0).toUpperCase()}
+          <div className={"relative w-28 h-28 rounded-full flex items-center justify-center text-white text-4xl font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
+            {avatarLetter(chat)}
           </div>
         </div>
         <p className="text-white text-xl font-semibold">{chatDisplayName(chat, t)}</p>
@@ -4349,8 +4590,8 @@ function ForwardModal({ open, message, chats, onClose, onConfirm, accent }) {
                     <IconPin className="w-4 h-4 text-white" />
                   </div>
                 ) : (
-                  <div className={"w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-medium shrink-0 " + avatarColorFor(c)}>
-                    {c.name.charAt(0).toUpperCase()}
+                  <div className={"w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-medium shrink-0 " + avatarColorFor(c)} style={avatarStyle(c)}>
+                    {avatarLetter(c)}
                   </div>
                 )}
                 <span className="flex-1 text-sm text-slate-200 truncate">{c.name}</span>
@@ -5399,7 +5640,7 @@ function ContactProfileScreen({
   chat, badgesByChat, customBadges, onShowBadgeInfo, accent, onBack,
   onToggleBlock, onToggleMute, onDeleteChat, onSendGift, notify,
   onToggleSecretChat, onSetAutoDelete, onBuyVerification, onTransferStars, onToggleArchive, starsBalance, privacy, lang,
-  receivedGifts, chatMessages,
+  receivedGifts, chatMessages, onSendGram, gramBalance,
 }) {
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -5408,6 +5649,7 @@ function ContactProfileScreen({
   const [transferOpen, setTransferOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [extraCard, setExtraCard] = useState(null);
+  const [gramOpen, setGramOpen] = useState(false);
   const [profileTab, setProfileTab] = useState("info");
   const TRANSFER_PRESETS = [50, 100, 250, 500];
 
@@ -5466,8 +5708,8 @@ function ContactProfileScreen({
                 <IconUser className="w-9 h-9 text-slate-400" />
               </div>
             ) : (
-              <div className={"w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium " + avatarColorFor(chat)}>
-                {chat.name.charAt(0).toUpperCase()}
+              <div className={"w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
+                {avatarLetter(chat)}
               </div>
             )}
             {chat.secret && !chat.deleted && (
@@ -5498,6 +5740,14 @@ function ContactProfileScreen({
                 <div className="mt-2 px-6"><ExtraUsernameChips items={chat.extras} accent={accent} center onOpen={(it) => setExtraCard(it)} /></div>
               )}
               {extraCard && <ExtraUsernameCard item={extraCard} accent={accent} onClose={() => setExtraCard(null)} />}
+              {chat.remoteId && (
+                <div className="mt-3"><GramBalancePill gram={(chat.card && chat.card.gram) || 0} onOpen={() => setGramOpen(true)} /></div>
+              )}
+              {gramOpen && chat.remoteId && (
+                <GramCardOverlay card={chat.card || { design: "blue", emojis: [], gram: 0 }} name={chat.name} seed={chat.remoteId} accent={accent}
+                  onClose={() => setGramOpen(false)} myBalance={gramBalance || 0} onSend={onSendGram}
+                  onCopy={(v) => { try { navigator.clipboard && navigator.clipboard.writeText(v); } catch (e) {} notify && notify("Адрес скопирован"); }} />
+              )}
             </React.Fragment>
           )}
         </div>
@@ -6013,8 +6263,8 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
                     <IconPin className="w-4 h-4 text-white" />
                   </div>
                 ) : (
-                  <div className={"w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-medium " + avatarColorFor(chat)}>
-                    {chat.name.charAt(0).toUpperCase()}
+                  <div className={"w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
+                    {avatarLetter(chat)}
                   </div>
                 )}
               </div>
@@ -6101,7 +6351,7 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
 
       {(() => {
         if (chat.deleted || chat.saved) return null;
-        const badgeRow = chat.remoteId ? rowFromSerializedBadge(chat.badge, accent) : buildBadgeCapsuleRows(badgesByChat[chat.id], customBadges, accent)[0];
+        const badgeRow = chat.remoteId ? (buildBadgeCapsuleRows(badgesByChat[chat.id], customBadges, accent)[0] || rowFromSerializedBadge(chat.badge, accent)) : buildBadgeCapsuleRows(badgesByChat[chat.id], customBadges, accent)[0];
         if (!badgeRow) return null;
         return (
           <div className="shrink-0 px-4 py-2 flex justify-center border-b border-slate-800/60" style={{ backgroundColor: "rgba(2,6,23,0.35)" }}>
@@ -6177,7 +6427,8 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
         onScroll={(e) => { const el = e.currentTarget; setShowDownBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 220); }}
         className="flex-1 overflow-y-auto p-4 space-y-3"
       >
-        {messages.map((m) => (
+        {chat.remoteId && !chat.saved && <ChatInfoCard chat={chat} />}
+        {messages.map((m) => (m.type === "service" ? <ServiceRow key={m.id} m={m} /> :
           <div key={m.id} id={"msg-" + m.id} className={"flex items-center gap-2 " + (m.mine ? "flex-row-reverse" : "")}>
             {selectMode && !m.deleted && (
               <button
@@ -6890,8 +7141,11 @@ function SideToggle({ value, onChange }) {
   );
 }
 
-function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift }) {
+function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift, people, isOwner, netEnabled, onBanUser, ownerKeySaved, onSaveOwnerKey, onReloadPeople }) {
   const [tab, setTab] = useState("account");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [label, setLabel] = useState("");
+  const [ownerKeyInput, setOwnerKeyInput] = useState("");
   const [selectedChat, setSelectedChat] = useState("me");
   const [verified, setVerified] = useState(false);
   const [verifiedDescription, setVerifiedDescription] = useState("");
@@ -6915,6 +7169,7 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
     setSelectedCustomBadgeIds(current.customBadgeIds || []);
     setCustomBadgeSides(current.customBadgeSides || {});
     setFrozen(current.frozen || "none");
+    setLabel(current.label || "");
   }, [selectedChat, badgesByChat]);
 
   function toggleBadge(id) {
@@ -6963,11 +7218,14 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
   }
 
   function handleSave() {
+    const ids = selectedBadgeIds.filter((x) => x !== "scam");
+    if (label === "scam") ids.push("scam");
     onSaveBadges(selectedChat, {
+      label,
       verified,
       verifiedDescription: verifiedDescription.trim(),
       verifiedSide,
-      badgeIds: selectedBadgeIds,
+      badgeIds: ids,
       badgeSides,
       customBadgeIds: selectedCustomBadgeIds,
       customBadgeSides,
@@ -6975,7 +7233,9 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
     });
   }
 
-  const selectedChatName = selectedChat === "me" ? "Мой профиль" : ((CHATS.find((c) => String(c.id) === String(selectedChat)) || {}).name || "");
+  const selectedPerson = (people || []).find((p) => String(p.key) === String(selectedChat)) || { key: selectedChat, name: selectedChat === "me" ? "Мой профиль" : "—", sub: "" };
+  const selectedChatName = selectedPerson.name;
+  const isNetUser = !!selectedPerson.net;
   const totalGranted = (verified ? 1 : 0) + selectedBadgeIds.length + selectedCustomBadgeIds.length;
   const isChatBlocked = selectedChat !== "me" && !!((chats || []).find((c) => String(c.id) === String(selectedChat)) || {}).blocked;
   const isChatDeleted = selectedChat !== "me" && !!((chats || []).find((c) => String(c.id) === String(selectedChat)) || {}).deleted;
@@ -6996,7 +7256,9 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
           {[
             { id: "account", label: "Аккаунт" },
             { id: "badges", label: "Бейджики и верификация" },
+            { id: "marks", label: "Метки" },
             { id: "economy", label: "Экономика" },
+            ...(netEnabled && isOwner ? [{ id: "server", label: "Сервер" }] : []),
           ].map((tb) => (
             <button
               key={tb.id}
@@ -7014,19 +7276,7 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
       <div className="flex-1 overflow-y-auto pb-6 px-4 pt-4">
         {tab === "account" && (
           <React.Fragment>
-            <label className="block mb-4">
-              <span className="text-xs text-slate-500 uppercase tracking-wide">Выберите пользователя / чат</span>
-              <select
-                value={selectedChat}
-                onChange={(e) => setSelectedChat(e.target.value)}
-                className="w-full mt-1 bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none"
-              >
-                <option value="me">Мой профиль</option>
-                {CHATS.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            </label>
+            <PersonPickerBar person={selectedPerson} onOpen={() => { if (onReloadPeople) onReloadPeople(); setPickerOpen(true); }} accent={accent} count={(people || []).length} />
             <div className="border border-slate-800 rounded-2xl p-4 bg-slate-900/60">
               <p className="text-sm text-slate-300">
                 Выбран: <span className="font-semibold text-white">{selectedChatName}</span>
@@ -7065,34 +7315,14 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
                 </React.Fragment>
               )}
 
-              <div>
-                <span className="text-sm text-slate-200 block mb-2">Заморозка аккаунта</span>
-                <div className="flex gap-2">
-                  {FREEZE_LEVELS.map((f) => (
-                    <button
-                      key={f.id}
-                      onClick={() => setFrozen(f.id)}
-                      className={"flex-1 py-2 rounded-lg overflow-hidden text-xs font-medium transition-colors " +
-                        (frozen === f.id ? "text-white" : "border border-slate-700 text-slate-400 hover:bg-slate-800")}
-                      style={frozen === f.id ? { background: f.id === "none" ? accentGradient(accent, 90) : "linear-gradient(90deg,#0EA5E9,#1E3A8A)", backgroundClip: "padding-box" } : undefined}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
-                  «Временно» показывает статус «Аккаунт временно заморожен», «Полностью» — «Аккаунт заморожен». В чате при этом недоступна переписка.
-                </p>
-              </div>
+              {isNetUser && (
+                <button onClick={() => onBanUser(selectedChat)}
+                  className={"w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium transition-colors " + (selectedPerson.banned ? "bg-rose-600 text-white" : "border border-rose-900/60 text-rose-400 hover:bg-rose-950/40")}>
+                  <IconSlash className="w-4 h-4" /> {selectedPerson.banned ? "Снять бан с номера" : "Забанить (отключить номер)"}
+                </button>
+              )}
+              <p className="text-[11px] text-slate-600 leading-relaxed">Заморозка, SCAM, FAKE и CHECK теперь на вкладке «Метки».</p>
 
-              <button
-                onClick={() => toggleBadge("scam")}
-                className={"w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl overflow-hidden text-sm font-medium transition-colors " +
-                  (selectedBadgeIds.includes("scam") ? "bg-rose-600 text-white" : "border border-rose-900/60 text-rose-400 hover:bg-rose-950/40")}
-              >
-                <IconAlertTriangle className="w-4 h-4" />
-                {selectedBadgeIds.includes("scam") ? "Пометка SCAM установлена" : "Пометить как SCAM"}
-              </button>
             </div>
           </React.Fragment>
         )}
@@ -7229,6 +7459,71 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
           </React.Fragment>
         )}
 
+
+        {tab === "marks" && (
+          <React.Fragment>
+            <PersonPickerBar person={selectedPerson} onOpen={() => { if (onReloadPeople) onReloadPeople(); setPickerOpen(true); }} accent={accent} count={(people || []).length} />
+            {netEnabled && !isOwner && <p className="text-[11px] text-amber-400/80 mb-3 leading-relaxed">Метки владельца видят все, а ваши — только вы.</p>}
+            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Метка аккаунта</p>
+            <div className="space-y-2 mb-5">
+              {[
+                { id: "", title: "Без метки", desc: "Обычный аккаунт.", color: "#64748B" },
+                { id: "scam", title: "SCAM", desc: "⚠ Аккаунт помечен NovaGram как SCAM ⚠ — ярко-красный бейджик у чата.", color: "#FF1F1F" },
+                { id: "fake", title: "FAKE", desc: "В описании профиля появится предупреждение, менять описание нельзя.", color: "#F59E0B" },
+                { id: "check", title: "CHECK", desc: "Официальный аккаунт: без бейджика, но в карточке нового чата будет «Официальный аккаунт».", color: "#38BDF8" },
+              ].map((o) => (
+                <button key={o.id || "none"} onClick={() => setLabel(o.id)}
+                  className={"w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors " + (label === o.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40 hover:bg-slate-800")}>
+                  <span className="w-3 h-3 rounded-full shrink-0" style={{ background: o.color, boxShadow: "0 0 8px " + o.color }} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-white">{o.title}</p>
+                    <p className="text-[11px] text-slate-500 leading-snug">{o.desc}</p>
+                  </div>
+                  {label === o.id && <IconCheck className="w-5 h-5 text-cyan-400 shrink-0" />}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Заморозка</p>
+            <div className="border border-slate-800 rounded-2xl p-4 bg-slate-900/60 mb-6">
+              <div>
+                <span className="text-sm text-slate-200 block mb-2">Заморозка аккаунта</span>
+                <div className="flex gap-2">
+                  {FREEZE_LEVELS.map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setFrozen(f.id)}
+                      className={"flex-1 py-2 rounded-lg overflow-hidden text-xs font-medium transition-colors " +
+                        (frozen === f.id ? "text-white" : "border border-slate-700 text-slate-400 hover:bg-slate-800")}
+                      style={frozen === f.id ? { background: f.id === "none" ? accentGradient(accent, 90) : "linear-gradient(90deg,#0EA5E9,#1E3A8A)", backgroundClip: "padding-box" } : undefined}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
+                  «Временно» показывает статус «Аккаунт временно заморожен», «Полностью» — «Аккаунт заморожен». В чате при этом недоступна переписка.
+                </p>
+              </div>
+
+
+            </div>
+          </React.Fragment>
+        )}
+
+        {tab === "server" && netEnabled && isOwner && (
+          <React.Fragment>
+            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Ключ владельца</p>
+            <div className="border border-slate-800 rounded-2xl p-4 bg-slate-900/60 space-y-3 mb-5">
+              <p className="text-xs text-slate-500 leading-relaxed">Нужен, чтобы после перезапуска сервера ты снова был владельцем (@Nova). Ключ хранится только на этом устройстве. Это значение переменной ADMIN_KEY из Render.</p>
+              <input type="password" value={ownerKeyInput} onChange={(e) => setOwnerKeyInput(e.target.value)} placeholder={ownerKeySaved ? "Ключ сохранён — введи новый, чтобы заменить" : "ADMIN_KEY"}
+                className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none" />
+              <button onClick={() => { onSaveOwnerKey(ownerKeyInput.trim()); setOwnerKeyInput(""); }} disabled={!ownerKeyInput.trim()}
+                className="w-full py-2.5 rounded-xl text-sm font-medium text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>Сохранить ключ</button>
+              {ownerKeySaved && <button onClick={() => onSaveOwnerKey("")} className="w-full py-2 text-xs text-slate-500 hover:text-rose-400">Удалить ключ с этого устройства</button>}
+            </div>
+          </React.Fragment>
+        )}
+
         {tab === "economy" && (
           <React.Fragment>
             <div className="border border-amber-900/40 rounded-2xl p-4 mb-5" style={{ background: "linear-gradient(90deg,#78350F33,#0f172a)" }}>
@@ -7236,7 +7531,7 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
               <p className="text-2xl font-bold text-amber-300">⭐ {starsBalance}</p>
             </div>
 
-            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Выдать звёзды (себе)</p>
+            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Выдать или забрать звёзды (себе)</p>
             <div className="flex items-center gap-2 mb-6">
               <input
                 type="number" min="1" value={grantStarsAmount}
@@ -7249,6 +7544,12 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
                 style={{ background: accentGradient(accent, 90) }}
               >
                 Выдать
+              </button>
+              <button
+                onClick={() => { const n = parseInt(grantStarsAmount, 10); if (n > 0) onGrantStars(-n); }}
+                className="px-4 py-3 rounded-xl text-sm font-semibold text-rose-300 border border-rose-900/60 shrink-0 hover:bg-rose-950/40 transition-colors"
+              >
+                Забрать
               </button>
             </div>
 
@@ -7286,6 +7587,23 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
       </div>
 
       <EmojiPickerModal open={emojiPickerOpen} onClose={() => setEmojiPickerOpen(false)} onSelect={(e) => setNewEmoji(e || "")} accent={accent} title="Эмодзи для бейджика" />
+      <PersonPickerSheet open={pickerOpen} onClose={() => setPickerOpen(false)} people={people} selected={selectedChat} onSelect={setSelectedChat} accent={accent} />
+    </div>
+  );
+}
+
+function PersonPickerBar({ person, onOpen, accent, count }) {
+  return (
+    <div className="mb-4">
+      <span className="text-xs text-slate-500 uppercase tracking-wide">Кому выдаём</span>
+      <button onClick={onOpen} className="w-full mt-1 flex items-center gap-3 rounded-2xl px-3 py-2.5 border border-slate-700 bg-slate-800/60 hover:bg-slate-800 transition-colors text-left">
+        <PersonAvatar p={person} size={42} />
+        <div className="flex-1 min-w-0">
+          <p className="text-white text-sm font-semibold truncate">{person.name}</p>
+          <p className="text-xs text-slate-500 truncate">{person.sub || "Выбрать пользователя"}</p>
+        </div>
+        <span className="text-[11px] px-2 py-1 rounded-full shrink-0" style={{ background: "rgba(148,163,184,0.15)", color: "#94a3b8" }}>{count} ▾</span>
+      </button>
     </div>
   );
 }
@@ -7300,6 +7618,33 @@ const NET_DEFAULT_SERVER = "";
 function getStoredServerUrl() {
   try { const s = localStorage.getItem("novagram_server"); if (s) return s.replace(/\/+$/, ""); } catch (e) {}
   return NET_DEFAULT_SERVER.replace(/\/+$/, "");
+}
+function getDeviceId() {
+  try {
+    let d = localStorage.getItem("novagram_device");
+    if (!d) { d = "d" + Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2); localStorage.setItem("novagram_device", d); }
+    return d;
+  } catch (e) { return "v" + Math.random().toString(36).slice(2, 14); }
+}
+function getOwnerKey() { try { return localStorage.getItem("novagram_ownerkey") || ""; } catch (e) { return ""; } }
+function setOwnerKeyStored(v) { try { if (v) localStorage.setItem("novagram_ownerkey", v); else localStorage.removeItem("novagram_ownerkey"); } catch (e) {} }
+function makeThumb(src, side, cb) {
+  try {
+    const img = new Image();
+    img.onerror = () => cb(null);
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = side; c.height = side;
+        const k = Math.max(side / img.width, side / img.height);
+        const w = img.width * k, h = img.height * k;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#1e293b"; ctx.fillRect(0, 0, side, side);
+        ctx.drawImage(img, (side - w) / 2, (side - h) / 2, w, h);
+        cb(c.toDataURL("image/jpeg", 0.72));
+      } catch (e) { cb(null); }
+    };
+    img.src = src;
+  } catch (e) { cb(null); }
 }
 async function netApi(base, path, body) {
   const r = await fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -7351,7 +7696,7 @@ const START_MESSAGES = Object.fromEntries(Object.entries(INITIAL_MESSAGES).filte
 
 function App() {
   const saved = loadSavedState();
-  const [screen, setScreen] = useState(saved.phone && (saved.net || !getStoredServerUrl()) ? "chats" : "login");
+  const [screen, setScreen] = useState((saved.phone || saved.net) && (saved.net || !getStoredServerUrl()) ? "chats" : "login");
   const [countryCode, setCountryCode] = useState(saved.countryCode || "380");
   const [phone, setPhone] = useState(saved.phone || "");
   const [query, setQuery] = useState("");
@@ -7387,10 +7732,16 @@ function App() {
   const [serverUrl, setServerUrl] = useState(getStoredServerUrl());
   const [netSession, setNetSession] = useState(saved.net || null);
   const [netOnline, setNetOnline] = useState(false);
+  const [netUsers, setNetUsers] = useState([]);
+  const [ownerKeySaved, setOwnerKeySaved] = useState(!!getOwnerKey());
+  const [avatarThumb, setAvatarThumb] = useState(null);
   const netRef = React.useRef({});
+  const chatsRef = React.useRef(chats);
+  chatsRef.current = chats;
   const [gramBalance, setGramBalance] = useState(saved.gramBalance !== undefined ? saved.gramBalance : GRAM_START);
-  const [walletDesign, setWalletDesign] = useState(saved.walletDesign || "ocean");
-  const [walletCreatedAt] = useState(saved.walletCreatedAt || Date.now());
+  const [walletDesign, setWalletDesign] = useState(saved.walletDesign === "graphite" ? "graphite" : "blue");
+  const [walletEmojis, setWalletEmojis] = useState(saved.walletEmojis || []);
+  const creditedRef = React.useRef(new Set());
   const [craftOpen, setCraftOpen] = useState(false);
   const [lastBonusDate, setLastBonusDate] = useState(saved.lastBonusDate || null);
   const [scheduledMessages, setScheduledMessages] = useState(saved.scheduledMessages || {});
@@ -7426,7 +7777,7 @@ function App() {
     chats, folderOrder, hiddenFolders, messages, profile, notifications, privacy, dataStorage,
     badgesByChat, customBadges, starsBalance, starsHistory, receivedGifts, lastBonusDate,
     passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds,
-    isAdmin, adminV2: true, net: netSession, gramBalance, walletDesign, walletCreatedAt,
+    isAdmin, adminV2: true, net: netSession, gramBalance, walletDesign, walletEmojis,
   });
   const saveRef = React.useRef(null);
   const saveWarnedRef = React.useRef(false);
@@ -7444,7 +7795,7 @@ function App() {
   saveRef.current = writeSave;
   useEffect(() => { writeSave(); }, [screen, phone, countryCode, accentIdx, powerSaving, fontId, chats, folderOrder, hiddenFolders, messages,
       profile, notifications, privacy, dataStorage, badgesByChat, customBadges, starsBalance, starsHistory,
-      receivedGifts, lastBonusDate, passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, isAdmin, netSession, gramBalance, walletDesign]);
+      receivedGifts, lastBonusDate, passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, isAdmin, netSession, gramBalance, walletDesign, walletEmojis]);
   // Flush right when the tab is hidden/closed so nothing is lost even if the last change was a split second ago.
   useEffect(() => {
     const flush = () => { if (saveRef.current) saveRef.current(); };
@@ -7501,20 +7852,87 @@ function App() {
     if (serverUrl && !netSession && screen !== "login") setScreen("login");
   }, [serverUrl]);
 
+  const DEFAULT_MARKS = { verified: false, badgeIds: [], customBadgeIds: [] };
+  function remoteFields(u) {
+    const f = {
+      name: u.name, username: u.username, bio: u.marks && u.marks.label === "fake" ? FAKE_BIO : (u.bio || ""),
+      badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null,
+      created: u.created || 0, avatarV: u.avatarV || 0, seenUpd: u.upd || {},
+    };
+    if (u.avatar !== undefined) f.avatar = u.avatar || "";
+    return f;
+  }
+  function mergeMarkBadges(marks) {
+    if (marks && marks.customBadges && marks.customBadges.length) {
+      setCustomBadges((prev) => { const add = marks.customBadges.filter((cb) => !prev.some((x) => x.id === cb.id)); return add.length ? [...prev, ...add] : prev; });
+    }
+  }
+  function refreshRemote(id) {
+    if (!serverUrl || !netSession) return;
+    fetch(serverUrl + "/api/find?token=" + encodeURIComponent(netSession.token) + "&q=" + encodeURIComponent(id))
+      .then((x) => x.json()).then((r) => { if (r && r.user) applyRemoteUser(r.user); }).catch(() => {});
+  }
+  // Apply a server snapshot of another person: profile fields, avatar, marks (badges / labels / freeze) and service messages.
+  function applyRemoteUser(u, opts) {
+    opts = opts || {};
+    if (!u || !u.id) return;
+    const cid = Number(u.id);
+    const old = chatsRef.current.find((c) => c.id === cid);
+    const upd = u.upd || {};
+    const seen = old && old.seenUpd;
+    const notes = [];
+    [["avatar", "Пользователь обновил фотографию", 0], ["name", "Пользователь обновил имя", 1], ["username", "Пользователь обновил юзернейм", 2]].forEach(([k, text, i]) => {
+      const t = Number(upd[k]) || 0;
+      if (!t) return;
+      const prev = seen ? Number(seen[k]) || 0 : 0;
+      if (t > prev && (seen || Date.now() - t < 30 * 86400000)) notes.push({ id: t * 1000 + i, netId: "svc-" + k + "-" + t, ts: t, content: text });
+    });
+    const fields = remoteFields(u);
+    setChats((prev) => {
+      if (prev.some((c) => c.id === cid)) return prev.map((c) => (c.id === cid ? { ...c, ...fields } : c));
+      if (!opts.create) return prev;
+      const row = { id: cid, remoteId: String(u.id), kind: "personal", message: opts.preview || "Чат создан", time: nowLabel(), unread: 0, ...fields };
+      return opts.append ? [...prev, row] : [row, ...prev];
+    });
+    if (opts.create || notes.length) {
+      setMessages((prev) => {
+        const list = prev[cid] || [];
+        const add = notes.filter((n) => !list.some((x) => x.netId === n.netId)).map((n) => ({ id: n.id, netId: n.netId, type: "service", mine: false, content: n.content, ts: n.ts, time: "" }));
+        if (!add.length && prev[cid]) return prev;
+        return { ...prev, [cid]: [...add, ...list] };
+      });
+    }
+    if (u.marks !== undefined) {
+      setBadgesByChat((prev) => {
+        if (!u.marks) return prev[cid] && prev[cid]._srv ? (() => { const n = { ...prev }; delete n[cid]; return n; })() : prev;
+        return { ...prev, [cid]: { ...u.marks, _srv: true } };
+      });
+      mergeMarkBadges(u.marks);
+    }
+    if (u.avatar === undefined && u.avatarV && (!old || old.avatarV !== u.avatarV)) refreshRemote(u.id);
+  }
+  function applyMe(me, isOwnerNow) {
+    if (!me) return;
+    if (me.marks) {
+      setBadgesByChat((prev) => ({ ...prev, me: { ...me.marks, _srv: true } }));
+      mergeMarkBadges(me.marks);
+    } else {
+      setBadgesByChat((prev) => (prev.me && prev.me._srv ? { ...prev, me: DEFAULT_MARKS } : prev));
+    }
+    if (isOwnerNow !== undefined) setNetSession((ns) => (ns && !!ns.isOwner !== !!isOwnerNow ? { ...ns, isOwner: !!isOwnerNow } : ns));
+  }
+
   async function handleLoginContinue() {
     if (!serverUrl) { claimDailyBonusIfDue(); setScreen("chats"); return; }
     try {
-      const r = await netApi(serverUrl, "/api/login", { number: countryCode + phone, name: profile.name, username: profile.username });
+      const r = await netApi(serverUrl, "/api/login", { number: countryCode + phone, name: profile.name, username: profile.username, deviceId: getDeviceId() });
       if (r.error) { showToast(r.error); return; }
-      setNetSession({ token: r.token, id: r.me.id });
-      setProfile((pr) => ({ ...pr, username: pr.username && pr.username.toLowerCase() === r.me.username ? pr.username : (r.me.username || pr.username) }));
+      setNetSession({ token: r.token, id: r.me.id, isOwner: !!r.isOwner });
+      applyMe(r.me);
+      setProfile((pr) => ({ ...pr, username: pr.username && pr.username.toLowerCase() === r.me.username ? pr.username : (r.me.username || pr.username), avatarImage: pr.avatarImage || r.me.avatar || null }));
       // Every new account gets a chat with the owner (@Nova), like a first contact.
       const ow = r.owner;
-      if (ow && ow.id !== r.me.id) {
-        const ocid = Number(ow.id);
-        setChats((prev) => (prev.some((c) => c.id === ocid) ? prev : [...prev, { id: ocid, remoteId: ow.id, name: ow.name, username: ow.username, badge: ow.badge, extras: ow.extras, message: "Владелец NovaGram", time: nowLabel(), unread: 0, kind: "personal" }]));
-        setMessages((prev) => (prev[ocid] ? prev : { ...prev, [ocid]: [] }));
-      }
+      if (ow && ow.id !== r.me.id) applyRemoteUser(ow, { create: true, append: true, preview: "Владелец NovaGram" });
       claimDailyBonusIfDue();
       setScreen("chats");
     } catch (e) { showToast("Нет связи с сервером"); }
@@ -7535,7 +7953,17 @@ function App() {
     if (!m || !m.from || !netSession) return;
     netApi(serverUrl, "/api/ack", { token: netSession.token, ids: [m.id] }).catch(() => {});
     const cid = Number(m.from.id);
-    const preview = m.type === "sticker" ? m.content + " Стикер" : m.content;
+    let incomingText = m.content;
+    if (m.type === "gram") {
+      const amount = Math.max(0, Math.min(1000000, Number(m.content) || 0));
+      incomingText = "💎 Получено " + formatGramShort(amount) + " GRAM";
+      const already = creditedRef.current.has(m.id) || (messages[cid] || []).some((x) => x.netId === m.id);
+      if (!already && amount > 0) {
+        creditedRef.current.add(m.id);
+        setGramBalance((b) => Math.round((b + amount) * 100) / 100);
+      }
+    }
+    const preview = m.type === "sticker" ? m.content + " Стикер" : incomingText;
     const isOpen = screen === "chat" && activeChatId === cid;
     const msgId = (m.ts || Date.now()) * 1000 + Math.floor(Math.random() * 1000);
     let added = false;
@@ -7543,14 +7971,15 @@ function App() {
       const list = prev[cid] || [];
       if (list.some((x) => x.netId === m.id)) return prev;
       added = true;
-      return { ...prev, [cid]: [...list, { id: msgId, netId: m.id, mine: false, type: m.type === "sticker" ? "sticker" : "text", content: m.content, time: nowLabel() }] };
+      return { ...prev, [cid]: [...list, { id: msgId, netId: m.id, mine: false, type: m.type === "sticker" ? "sticker" : "text", content: incomingText, time: nowLabel() }] };
     });
     setChats((prev) => {
       const exists = prev.some((c) => c.id === cid);
-      const patch = { name: m.from.name, username: m.from.username, badge: m.from.badge || null, extras: m.from.extras || [], message: preview, time: nowLabel() };
+      const patch = { ...remoteFields(m.from), message: preview, time: nowLabel() };
       if (exists) return prev.map((c) => (c.id === cid ? { ...c, ...patch, unread: isOpen ? 0 : (c.unread || 0) + 1 } : c));
       return [{ id: cid, remoteId: m.from.id, kind: "personal", unread: isOpen ? 0 : 1, ...patch }, ...prev];
     });
+    applyRemoteUser(m.from);
     if (isOpen && privacy.readReceipts) netApi(serverUrl, "/api/read", { token: netSession.token, with: m.from.id }).catch(() => {});
     else if (!isOpen && notifications.messages) showToast("💬 " + m.from.name + ": " + String(preview).slice(0, 40));
   }
@@ -7560,12 +7989,13 @@ function App() {
     if (!cid) return;
     setMessages((prev) => (prev[cid] ? { ...prev, [cid]: prev[cid].map((x) => (x.mine && x.status !== "read" ? { ...x, status: "read" } : x)) } : prev));
   }
-  netRef.current = { onMessage: handleNetIncoming, onRead: handleNetRead };
+  netRef.current = { onMessage: handleNetIncoming, onRead: handleNetRead, onMe: applyMe };
 
   useEffect(() => {
     if (!serverUrl || !netSession) { setNetOnline(false); return; }
     const es = new EventSource(serverUrl + "/api/stream?token=" + encodeURIComponent(netSession.token));
-    es.addEventListener("hello", () => setNetOnline(true));
+    es.addEventListener("hello", (ev) => { setNetOnline(true); try { const d = JSON.parse(ev.data); netRef.current.onMe(d.me, d.isOwner); } catch (e) {} });
+    es.addEventListener("profile", (ev) => { try { const d = JSON.parse(ev.data); netRef.current.onMe(d.me); } catch (e) {} });
     es.addEventListener("message", (ev) => { try { netRef.current.onMessage(JSON.parse(ev.data)); } catch (e) {} });
     es.addEventListener("read", (ev) => { try { netRef.current.onRead(JSON.parse(ev.data)); } catch (e) {} });
     es.onerror = () => setNetOnline(false);
@@ -7587,21 +8017,102 @@ function App() {
     fetch(serverUrl + "/api/find?token=" + encodeURIComponent(netSession.token) + "&q=" + encodeURIComponent(c.remoteId))
       .then((x) => x.json()).then((r) => {
         if (!r || !r.user) return;
-        const u = r.user;
-        setChats((prev) => prev.map((x) => (x.id === c.id ? { ...x, name: u.name, username: u.username, badge: u.badge || null, extras: u.extras || [] } : x)));
+        applyRemoteUser(r.user);
       }).catch(() => {});
   }, [screen, activeChatId]);
 
-  // Keep my name / username / bio on the server in sync with the profile.
+  // A small round copy of my photo for other people.
+  useEffect(() => {
+    if (!profile.avatarImage) { setAvatarThumb(""); return; }
+    makeThumb(profile.avatarImage, 96, (u) => { if (u) setAvatarThumb(u); });
+  }, [profile.avatarImage]);
+
+  // A FAKE mark replaces my description with the warning text and locks it.
+  const fakeMarked = !!(netSession && badgesByChat.me && badgesByChat.me.label === "fake");
+  useEffect(() => {
+    if (fakeMarked && profile.bio !== FAKE_BIO) setProfile((pr) => ({ ...pr, bioBackup: pr.bio, bio: FAKE_BIO }));
+    else if (!fakeMarked && profile.bio === FAKE_BIO) setProfile((pr) => ({ ...pr, bio: pr.bioBackup || "", bioBackup: undefined }));
+  }, [fakeMarked, profile.bio]);
+
+  // Keep my name / username / bio / photo on the server in sync with the profile.
   useEffect(() => {
     if (!serverUrl || !netSession) return;
     const tm = setTimeout(() => {
-      netApi(serverUrl, "/api/profile", { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio, badge: serializeFirstBadge(badgesByChat.me, customBadges, accent), extras: profile.extraUsernames || [] }).then((r) => {
+      const payload = { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio, badge: serializeFirstBadge(badgesByChat.me, customBadges, accent), extras: profile.extraUsernames || [], card: { design: walletDesign, emojis: walletEmojis, gram: gramBalance } };
+      if (avatarThumb !== null) payload.avatar = avatarThumb;
+      const ok = getOwnerKey(); if (ok) payload.ownerKey = ok;
+      netApi(serverUrl, "/api/profile", payload).then((r) => {
         if (r && r.error) showToast(r.error);
+        if (r && r.isOwner !== undefined) setNetSession((ns) => (ns && !!ns.isOwner !== !!r.isOwner ? { ...ns, isOwner: !!r.isOwner } : ns));
       }).catch(() => {});
     }, 900);
     return () => clearTimeout(tm);
-  }, [profile.name, profile.username, profile.bio, profile.extraUsernames, badgesByChat.me, customBadges, serverUrl, netSession && netSession.token]);
+  }, [profile.name, profile.username, profile.bio, profile.extraUsernames, badgesByChat.me, customBadges, walletDesign, walletEmojis, gramBalance, avatarThumb, ownerKeySaved, serverUrl, netSession && netSession.token]);
+
+  /* ---- owner tools: real users directory, marks, bans, global search ---- */
+  async function loadNetUsers() {
+    if (!serverUrl || !netSession || !netSession.isOwner) return;
+    const r = await netApi(serverUrl, "/api/users", { token: netSession.token });
+    if (!r || !r.users) return;
+    setNetUsers(r.users);
+    setBadgesByChat((prev) => {
+      const n = { ...prev };
+      r.users.forEach((u) => { const k = Number(u.id); if (u.marks) n[k] = { ...u.marks, _srv: true }; else if (n[k] && n[k]._srv) delete n[k]; });
+      return n;
+    });
+  }
+  useEffect(() => { if (screen === "admin") loadNetUsers(); }, [screen, netSession && netSession.isOwner]);
+  async function handleBanNetUser(key) {
+    const r = await netApi(serverUrl, "/api/ban", { token: netSession.token, target: String(key) });
+    if (r && r.error) { showToast(r.error); return; }
+    setNetUsers((prev) => prev.map((u) => (u.id === String(key) ? { ...u, banned: !!r.banned } : u)));
+    showToast(r.banned ? "Номер отключён и выкинут из сети" : "Бан снят");
+  }
+  async function handleMarkNetUser(key, data) {
+    const marks = { ...data, customBadges: (customBadges || []).filter((cb) => (data.customBadgeIds || []).includes(cb.id)) };
+    const r = await netApi(serverUrl, "/api/mark", { token: netSession.token, target: String(key), marks });
+    if (r && r.error) showToast(r.error);
+    else setNetUsers((prev) => prev.map((u) => (u.id === String(key) ? { ...u, marks } : u)));
+  }
+  async function handleGlobalSearch(q) {
+    if (!serverUrl || !netSession) return null;
+    const r = await fetch(serverUrl + "/api/find?token=" + encodeURIComponent(netSession.token) + "&q=" + encodeURIComponent(q)).then((x) => x.json());
+    if (!r || !r.user || String(r.user.id) === String(netSession.id)) return null;
+    return r.user;
+  }
+  function handleOpenFound(u) {
+    applyRemoteUser(u, { create: true, preview: "Чат создан" });
+    setQuery("");
+    setActiveChatId(Number(u.id));
+    setScreen("chat");
+  }
+  function adminPeople() {
+    const meP = { key: "me", name: "Мой профиль", sub: "Это вы", avatar: profile.avatarImage };
+    const avOf = (id) => ((chats.find((c) => c.id === Number(id)) || {}).avatar);
+    if (serverUrl && netSession) {
+      const src = netSession.isOwner
+        ? netUsers.map((u) => ({ key: u.id, name: u.name, sub: (u.username ? "@" + u.username + " · " : "") + "+" + u.id, avatar: u.avatar || avOf(u.id), banned: u.banned, net: true }))
+        : chats.filter((c) => c.remoteId).map((c) => ({ key: c.id, name: c.name, sub: (c.username ? "@" + c.username + " · " : "") + "+" + c.remoteId, avatar: c.avatar }));
+      return [meP, ...src];
+    }
+    return [meP, ...chats.filter((c) => !c.saved).map((c) => ({ key: c.id, name: c.name, sub: c.username ? "@" + c.username : "Чат", avatar: c.avatar }))];
+  }
+
+  function handleSendGram(chat, amount) {
+    if (!chat || !chat.remoteId || !serverUrl || !netSession) { showToast("Нет подключения к серверу"); return; }
+    const amt = Math.round(Number(amount) * 100) / 100;
+    if (!(amt > 0) || amt > gramBalance) { showToast("Недостаточно GRAM"); return; }
+    setGramBalance((b) => Math.round((b - amt) * 100) / 100);
+    netApi(serverUrl, "/api/send", { token: netSession.token, to: chat.remoteId, type: "gram", content: String(amt) })
+      .then((r) => {
+        if (r.error) { setGramBalance((b) => Math.round((b + amt) * 100) / 100); showToast(r.error); return; }
+        const text = "💎 Отправлено " + formatGramShort(amt) + " GRAM";
+        setMessages((prev) => ({ ...prev, [chat.id]: [...(prev[chat.id] || []), { id: Date.now(), mine: true, type: "text", content: text, time: nowLabel(), status: r.delivered ? "delivered" : "sent" }] }));
+        setChats((prev) => prev.map((c) => (c.id === chat.id ? { ...c, message: text, time: nowLabel() } : c)));
+        showToast("Отправлено " + formatGramShort(amt) + " GRAM");
+      })
+      .catch(() => { setGramBalance((b) => Math.round((b + amt) * 100) / 100); showToast("Нет связи с сервером"); });
+  }
 
   async function handleStartNetChat(q) {
     try {
@@ -7610,8 +8121,7 @@ function App() {
       const u = r.user;
       if (u.id === netSession.id) { showToast("Это вы :)"); return; }
       const cid = Number(u.id);
-      setChats((prev) => (prev.some((c) => c.id === cid) ? prev : [{ id: cid, remoteId: u.id, name: u.name, username: u.username, badge: u.badge || null, extras: u.extras || [], message: "Чат создан", time: nowLabel(), unread: 0, kind: "personal" }, ...prev]));
-      setMessages((prev) => (prev[cid] ? prev : { ...prev, [cid]: [] }));
+      applyRemoteUser(u, { create: true, preview: "Чат создан" });
       setComposeOpen(false);
       setActiveChatId(cid);
       setScreen("chat");
@@ -7954,6 +8464,13 @@ function App() {
 
   // Admin "cheat" tools: instantly grant Stars to your own balance, or a gift to any chat, for free.
   function handleGrantStars(amount) {
+    if (amount < 0) {
+      const take = Math.min(starsBalance, -amount);
+      if (take <= 0) { showToast("На балансе уже 0 звёзд"); return; }
+      logStars("Списано администратором", -take);
+      showToast("⭐ −" + take + " Stars забрано");
+      return;
+    }
     logStars("Выдано администратором", amount);
     showToast("⭐ +" + amount + " Stars выдано");
   }
@@ -8069,7 +8586,14 @@ function App() {
 
       {screen === "chats" && (
         <ChatsScreen
-          chats={chats.filter((c) => c.name.toLowerCase().includes(query.toLowerCase()))}
+          chats={chats.filter((c) => {
+            const ql = query.trim().toLowerCase().replace(/^@/, "");
+            if (!ql) return true;
+            return c.name.toLowerCase().includes(query.toLowerCase()) || (c.username || "").toLowerCase().includes(ql) || (ql.length >= 3 && (c.remoteId || "").includes(ql))
+              || (!!c.saved && (ql === (profile.username || "").toLowerCase() || (!!netSession && ql === String(netSession.id))));
+          })}
+          onGlobalSearch={serverUrl && netSession ? handleGlobalSearch : null}
+          onOpenFound={handleOpenFound}
           query={query} setQuery={setQuery}
           onOpenSettings={() => setScreen("settings")}
           onOpenChat={(id) => { setActiveChatId(id); setScreen("chat"); }}
@@ -8161,6 +8685,8 @@ function App() {
           starsBalance={starsBalance}
           receivedGifts={receivedGifts}
           chatMessages={messages[activeChat.id] || []}
+          gramBalance={gramBalance}
+          onSendGram={(amt) => handleSendGram(activeChat, amt)}
           onBuyVerification={handleBuyVerification}
           onSendGift={handleSendGift}
           onTransferStars={handleTransferStars}
@@ -8224,7 +8750,7 @@ function App() {
           receivedGifts={receivedGifts}
           onOpenCraft={() => setCraftOpen(true)}
           pinnedGiftIds={pinnedGiftIds}
-          gramBalance={gramBalance} walletDesign={walletDesign} onWalletDesign={setWalletDesign} walletCreatedAt={walletCreatedAt}
+          gramBalance={gramBalance} walletDesign={walletDesign} onWalletDesign={setWalletDesign} walletEmojis={walletEmojis} onWalletEmojis={setWalletEmojis}
           onGramGrant={(n) => { setGramBalance((b) => Math.max(0, Math.round((b + n) * 100) / 100)); showToast((n > 0 ? "+" : "") + n + " GRAM"); }}
           onChangeExtras={(list) => setProfile((pr) => ({ ...pr, extraUsernames: list }))}
           onTogglePin={handleTogglePin}
@@ -8247,6 +8773,8 @@ function App() {
           badgesByChat={badgesByChat}
           customBadges={customBadges}
           isAdmin={isAdmin}
+          isOwner={!!(netSession && netSession.isOwner) || !(serverUrl && netSession)}
+          fakeMarked={fakeMarked}
           onChangeExtras={(list) => setProfile((pr) => ({ ...pr, extraUsernames: list }))}
           onManageBadges={() => setScreen("admin")}
           onOpenProfileDesign={() => setScreen("profileDesign")}
@@ -8366,8 +8894,16 @@ function App() {
           badgesByChat={badgesByChat}
           onSaveBadges={(chatKey, data) => {
             setBadgesByChat({ ...badgesByChat, [chatKey]: data });
-            showToast("Бейджики обновлены");
+            if (serverUrl && netSession && netSession.isOwner && chatKey !== "me" && netUsers.some((u) => u.id === String(chatKey))) handleMarkNetUser(chatKey, data);
+            showToast("Сохранено");
           }}
+          people={adminPeople()}
+          isOwner={!!(netSession && netSession.isOwner)}
+          netEnabled={!!(serverUrl && netSession)}
+          onBanUser={handleBanNetUser}
+          ownerKeySaved={ownerKeySaved}
+          onSaveOwnerKey={(v) => { setOwnerKeyStored(v); setOwnerKeySaved(!!v); showToast(v ? "Ключ сохранён на этом устройстве" : "Ключ удалён"); }}
+          onReloadPeople={loadNetUsers}
           onBack={() => setScreen("settings")}
           accent={accent}
           customBadges={customBadges}

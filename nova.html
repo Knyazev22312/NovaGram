@@ -1162,18 +1162,49 @@ function chatMatchesFolder(chat, folderId) {
 
 /* ---------- GIFTS LIST ---------- */
 const GIFTS = [
-  { id: "heart", name: "Сердце", icon: "💖", price: 15, bg: "from-pink-500 to-rose-600" },
-  { id: "teddy", name: "Мишка", icon: "🧸", price: 15, bg: "from-amber-700 to-orange-900" },
-  { id: "box", name: "Подарок", icon: "🎁", price: 25, bg: "from-red-500 to-rose-700" },
-  { id: "rose", name: "Роза", icon: "🌹", price: 25, bg: "from-red-600 to-rose-900" },
-  { id: "cake", name: "Торт", icon: "🎂", price: 50, bg: "from-pink-400 to-orange-600" },
-  { id: "bouquet", name: "Букет", icon: "💐", price: 50, bg: "from-fuchsia-500 to-pink-700" },
-  { id: "rocket", name: "Ракета", icon: "🚀", price: 50, bg: "from-purple-600 to-indigo-900" },
-  { id: "wine", name: "Бутылка вина", icon: "🍾", price: 50, bg: "from-emerald-600 to-green-900" },
-  { id: "trophy", name: "Кубок", icon: "🏆", price: 100, bg: "from-amber-500 to-orange-700" },
-  { id: "ring", name: "Кольцо", icon: "💍", price: 100, bg: "from-sky-400 to-indigo-700" },
-  { id: "gem", name: "Алмаз", icon: "💎", price: 100, bg: "from-cyan-500 to-blue-700" },
+  { id: "heart", name: "Сердце", icon: "💖", price: 15, bg: "from-pink-500 to-rose-600", c1: "#fb7185", c2: "#9f1239" },
+  { id: "teddy", name: "Мишка", icon: "🧸", price: 15, bg: "from-amber-700 to-orange-900", c1: "#d6a572", c2: "#78350f" },
+  { id: "box", name: "Подарок", icon: "🎁", price: 25, bg: "from-red-500 to-rose-700", c1: "#f87171", c2: "#991b1b" },
+  { id: "rose", name: "Роза", icon: "🌹", price: 25, bg: "from-red-600 to-rose-900", c1: "#ef4444", c2: "#7f1d1d" },
+  { id: "bouquet", name: "Букет", icon: "💐", price: 50, bg: "from-fuchsia-500 to-pink-700", c1: "#e879f9", c2: "#86198f" },
+  { id: "wine", name: "Бутылка вина", icon: "🍾", price: 50, bg: "from-emerald-600 to-green-900", c1: "#34d399", c2: "#064e3b" },
 ];
+// NFT: the only collectible. "Original" is the plain (not upgraded) trophy; Gold / Silver / Bronze are the upgraded models.
+// rarityPermille comes from the models list (Gold 17%, Silver 33%, Bronze 50%).
+const NFT_TROPHY = { id: "trophy", name: "Кубок", icon: "🏆", price: 100, bg: "from-amber-500 to-orange-700", nft: true };
+// Upgraded models; rarityPermille from models.json (Gold 17%, Silver 33%, Bronze 50%). "Original" is the plain trophy.
+const NFT_MODELS = [
+  { id: "gold", name: "Gold", permille: 170, color: "#fbbf24" },
+  { id: "silver", name: "Silver", permille: 330, color: "#cbd5e1" },
+  { id: "bronze", name: "Bronze", permille: 500, color: "#d97706" },
+];
+const NFT_VARIANTS = [{ id: "original", name: "Original", color: "#94a3b8" }, ...NFT_MODELS];
+const ALL_GIFT_DEFS = [...GIFTS, NFT_TROPHY];
+const NFT_ORIGINAL_BD = { name: "Graphite", c1: "#64748b", c2: "#0f172a" };
+function rollTrophyModel() {
+  if (!NFT_MODELS.length) return "original";
+  const tot = NFT_MODELS.reduce((a, m) => a + m.permille, 0);
+  let r = Math.random() * tot;
+  for (const m of NFT_MODELS) { if ((r -= m.permille) < 0) return m.id; }
+  return NFT_MODELS[NFT_MODELS.length - 1].id;
+}
+function mintTrophyNft(variant, num, opts) {
+  const o = opts || {};
+  const v = NFT_MODELS.some((m) => m.id === variant) ? variant : "original";
+  const inst = {
+    ...NFT_TROPHY, crafted: true, variant: v, num: num || 1,
+    uid: Date.now() + "-" + Math.floor(Math.random() * 1e6),
+    comment: "", anonymous: false, fromName: o.fromName || "NovaGram", origin: o.origin || "",
+    date: new Date().toLocaleDateString("ru-RU"),
+  };
+  if (v !== "original") {
+    const m = NFT_MODELS.find((x) => x.id === v);
+    inst.model = m.name; inst.modelPerm = m.permille / 10;
+    inst.backdrop = giftPick(GIFT_BACKDROPS); inst.backdropPerm = giftPick(GIFT_PERMS);
+    inst.pattern = giftPick(GIFT_PATTERNS); inst.patternPerm = giftPick(GIFT_PERMS);
+  }
+  return inst;
+}
 // Looping gift animations: sprite sheets served from /anims/<id>.webp (n frames in a row, played forward and back).
 const GIFT_ANIMS = {"teddy": {"n": 68, "dur": 5.67}, "heart": {"n": 56, "dur": 4.67}, "box": {"n": 60, "dur": 5.0}, "rose": {"n": 104, "dur": 8.67}, "bouquet": {"n": 64, "dur": 5.33}};
 const ANIM_STATE = {};
@@ -1209,6 +1240,27 @@ function GiftSprite({ id, style }) {
     <div className="gift-sprite" style={{ aspectRatio: "1 / 1", backgroundImage: "url(" + animBase() + "/anims/" + id + ".webp)", backgroundRepeat: "no-repeat", backgroundSize: (a.n * 100) + "% 100%",
       animation: "spriteRun " + a.dur + "s steps(" + a.n + ", jump-none) infinite alternate", filter: "drop-shadow(0 6px 10px rgba(0,0,0,.35))", ...style }} />
   );
+}
+
+const NFT_CACHE = {};
+function loadNftData(variant) {
+  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + "/anims/trophy_" + variant + ".json").then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
+  return NFT_CACHE[variant];
+}
+function NftAnim({ variant, style, fallback }) {
+  const ref = useRef(null);
+  const [failed, setFailed] = useState(!window.lottie);
+  useEffect(() => {
+    if (!window.lottie) { setFailed(true); return; }
+    let anim = null, dead = false;
+    loadNftData(variant).then((data) => {
+      if (dead || !ref.current) return;
+      anim = window.lottie.loadAnimation({ container: ref.current, renderer: "svg", loop: true, autoplay: true, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: { preserveAspectRatio: "xMidYMid meet" } });
+    }).catch(() => { NFT_CACHE[variant] = null; if (!dead) setFailed(true); });
+    return () => { dead = true; try { anim && anim.destroy(); } catch (e) {} };
+  }, [variant]);
+  if (failed) return fallback || null;
+  return <div ref={ref} style={style} />;
 }
 
 /* ---------- Realistic collectible-style gifts: numbered copies, backdrop / model / pattern with rarity ---------- */
@@ -1248,14 +1300,31 @@ const GIFT_PERMS = [3, 3, 3, 2.5, 2.5, 2, 2, 1.5, 1.5, 1, 1, 0.8, 0.5, 0.3, 0.2,
 function isUltraRarePerm(p) { return typeof p === "number" && p < 0.3; }
 const GIFT_PATTERN_SPOTS = [[12,18],[50,8],[88,18],[6,50],[94,50],[14,82],[50,92],[86,82],[28,32],[72,32],[28,68],[72,68]];
 
+function giftAllowed(g) { return !!g && ALL_GIFT_DEFS.some((x) => x.id === g.id) && (!g.crafted || g.id === "trophy"); }
 function giftHash(str) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h; }
 function giftPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
 // Old saved gifts only have id/name/icon/price (or an earlier attribute format) — fill in / migrate
 // everything so every card, old or new, ends up with the same consistent shape.
 function normalizeGift(g) {
-  const base = GIFTS.find((x) => x.id === g.id) || {};
+  const base = ALL_GIFT_DEFS.find((x) => x.id === g.id) || {};
   const out = { ...base, ...g };
+  if (!out.crafted) {   // ordinary gifts: no model / backdrop / pattern at all
+    delete out.backdrop; delete out.model; delete out.pattern; delete out.modelPerm; delete out.backdropPerm; delete out.patternPerm;
+    return out;
+  }
+  if (out.variant) {    // NFT trophy: "original" has no upgrades, the others carry a model with its rarity
+    if (out.variant !== "original") {
+      const m = NFT_MODELS.find((x) => x.id === out.variant);
+      if (m) { out.model = m.name; out.modelPerm = m.permille / 10; }
+      if (!out.backdrop) out.backdrop = GIFT_BACKDROPS[0];
+      if (!out.pattern) out.pattern = GIFT_PATTERNS[0];
+      if (typeof out.backdropPerm !== "number") out.backdropPerm = 3;
+      if (typeof out.patternPerm !== "number") out.patternPerm = 3;
+    }
+    if (!out.num) out.num = 1;
+    return out;
+  }
   const h = giftHash(String(out.id));
   if (!out.num) out.num = 1000 + (giftHash(String(out.id) + "n") % 90000);
   if (!out.backdrop) out.backdrop = GIFT_BACKDROPS[h % GIFT_BACKDROPS.length];
@@ -1275,12 +1344,6 @@ function mintGiftInstance(base, num, opts) {
     ...base,
     num,
     uid: Date.now() + "-" + Math.floor(Math.random() * 1e6),
-    backdrop: giftPick(GIFT_BACKDROPS),
-    model: giftPick(GIFT_MODELS),
-    pattern: giftPick(GIFT_PATTERNS),
-    modelPerm: giftPick(GIFT_PERMS),
-    backdropPerm: giftPick(GIFT_PERMS),
-    patternPerm: giftPick(GIFT_PERMS),
     comment: (o.comment || "").trim().slice(0, 100),
     anonymous: !!o.anonymous,
     fromName: o.fromName || "Вы",
@@ -1289,6 +1352,8 @@ function mintGiftInstance(base, num, opts) {
 }
 function giftSoldTotal(g, sold) { return (g.initialSold || 0) + ((sold && sold[g.id]) || 0); }
 function giftTier(g) {
+  if (g.variant) return g.variant === "gold" ? "legendary" : g.variant === "silver" ? "epic" : "common";
+  if (!g.crafted) return "common";
   const m = Math.min(g.modelPerm || 99, g.backdropPerm || 99, g.patternPerm || 99);
   return m <= 0.5 ? "legendary" : m <= 1.5 ? "epic" : "common";
 }
@@ -1316,17 +1381,22 @@ function GiftArt({ gift, size, tag, preview }) {
   const big = size === "lg";
   const tiny = size === "xs";
   const tier = giftTier(g);
-  const bd = g.backdrop;
-  const showNum = !preview && !tiny && g.crafted && g.num;
-  const showCraftSash = !preview && !tiny && g.crafted;
+  const isNft = !!g.crafted;
+  const bd = g.backdrop || (isNft ? NFT_ORIGINAL_BD : { c1: g.c1 || "#64748b", c2: g.c2 || "#0f172a" });
+  const showNum = !preview && !tiny && isNft && g.num;
+  const showCraftSash = !preview && !tiny && isNft && g.origin === "craft";
   const patternEmoji = (g.pattern && g.pattern.emoji) || "✨";
+  const hasPattern = isNft && !!g.pattern;
   return (
     <div className="relative w-full aspect-square rounded-2xl overflow-hidden select-none" style={{ background: "radial-gradient(circle at 50% 40%, " + bd.c1 + " 0%, " + bd.c2 + " 100%)" }}>
-      {GIFT_PATTERN_SPOTS.map((sp, i) => (
+      {hasPattern && GIFT_PATTERN_SPOTS.map((sp, i) => (
         <span key={i} className="absolute leading-none" style={{ left: sp[0] + "%", top: sp[1] + "%", transform: "translate(-50%,-50%) rotate(" + ((i * 37) % 50 - 25) + "deg)", opacity: i < 8 ? 0.3 : 0.16, fontSize: big ? 18 : tiny ? 9 : 12 }}>{patternEmoji}</span>
       ))}
       <div className="absolute inset-0 flex items-center justify-center">
-        {GIFT_ANIMS[g.id] && animReady ? (
+        {g.variant && !tiny ? (
+          <NftAnim variant={g.variant} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.35))" }}
+            fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
+        ) : GIFT_ANIMS[g.id] && animReady ? (
           <GiftSprite id={g.id} style={{ width: big ? "80%" : "76%", marginBottom: big ? "9%" : 0 }} />
         ) : (
           <span className="gift-float leading-none" style={{ fontSize: big ? 76 : tiny ? 30 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>
@@ -1363,27 +1433,28 @@ function GiftArt({ gift, size, tag, preview }) {
 function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accent }) {
   const g = normalizeGift(gift);
   const tier = giftTier(g);
-  const rows = [
+  const isNft = !!g.crafted;
+  const rows = !isNft ? [] : g.variant === "original" ? [["Модель", "Не улучшен", null]] : [
     ["Модель", g.model, g.modelPerm],
-    ["Фон", g.backdrop.name, g.backdropPerm],
+    ["Фон", (g.backdrop && g.backdrop.name) || "—", g.backdropPerm],
     ["Узор", (g.pattern && g.pattern.name) || "Sparkle", g.patternPerm],
   ];
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-5" style={{ backgroundColor: "rgba(2,6,23,0.78)" }} onClick={(e) => { e.stopPropagation(); onClose(); }}>
       <div className="w-full max-w-xs rounded-3xl bg-slate-900 border border-slate-800 p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ color: GIFT_TIER_COLOR[tier], background: "rgba(255,255,255,.06)" }}>{GIFT_TIER_LABEL[tier]}</span>
+          <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ color: isNft ? GIFT_TIER_COLOR[tier] : "#94a3b8", background: "rgba(255,255,255,.06)" }}>{isNft ? (g.variant === "original" ? "Original" : g.variant ? (NFT_MODELS.find((m) => m.id === g.variant) || {}).name : GIFT_TIER_LABEL[tier]) : "Обычный подарок"}</span>
           <button onClick={onClose} aria-label="Закрыть" className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0">✕</button>
         </div>
         <GiftArt gift={g} size="lg" />
         <p className="text-white font-semibold text-center mt-3">{g.name}</p>
-        <p className="text-slate-400 text-xs text-center mb-3">{g.crafted ? "NFT-подарок #" + (g.num || "—") : "Обычный подарок · неограниченный выпуск"}</p>
+        <p className="text-slate-400 text-xs text-center mb-3">{g.crafted ? "NFT · " + g.name + " #" + (g.num || "—") : "Обычный подарок · неограниченный выпуск"}</p>
         <div className="rounded-2xl bg-slate-800/60 divide-y divide-slate-700/60 text-sm">
           {g.fromName && <div className="flex justify-between px-3 py-2"><span className="text-slate-400">От</span><span className="text-slate-100">{g.anonymous ? "Скрыт" : g.fromName}</span></div>}
-          {g.crafted && <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Происхождение</span><span className="craft-label" style={{ fontSize: 13 }}>Скрафчен</span></div>}
+          {g.crafted && g.origin === "craft" && <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Происхождение</span><span className="craft-label" style={{ fontSize: 13 }}>Скрафчен</span></div>}
           {g.date && <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Дата</span><span className="text-slate-100">{g.date}</span></div>}
           {rows.map((r) => (
-            <div key={r[0]} className="flex justify-between px-3 py-2"><span className="text-slate-400">{r[0]}</span><span className="text-slate-100">{r[1]} <span className={isUltraRarePerm(r[2]) ? "perm-neon text-[11px]" : "text-slate-500 text-xs"}>{r[2]}%</span></span></div>
+            <div key={r[0]} className="flex justify-between px-3 py-2"><span className="text-slate-400">{r[0]}</span><span className="text-slate-100">{r[1]}{r[2] != null && <span> <span className={isUltraRarePerm(r[2]) ? "perm-neon text-[11px]" : "text-slate-500 text-xs"}>{r[2]}%</span></span>}</span></div>
           ))}
           <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Ценность</span><span className="text-amber-300 font-semibold">⭐ {g.price}</span></div>
         </div>
@@ -2582,7 +2653,7 @@ function ExtraUsernameChips({ items, accent, onOpen, center }) {
     </div>
   );
 }
-function ExtraUsernameCard({ item, accent, editable, onSaveValue, onDelete, onClose }) {
+function ExtraUsernameCard({ item, accent, editable, canDelete, onSaveValue, onDelete, onClose }) {
   const [val, setVal] = useState(String(item.value || 0));
   return ReactDOM.createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.65)" }} onClick={onClose}>
@@ -2597,7 +2668,7 @@ function ExtraUsernameCard({ item, accent, editable, onSaveValue, onDelete, onCl
           </div>
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-sm text-slate-400">Ценность</span>
-            <span className="text-sm font-semibold" style={{ color: accent.c1 }}>{formatGram(item.value)} GRAM</span>
+            <span className={"text-sm font-semibold " + (editable ? "" : "px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-500 cursor-not-allowed select-none")} style={editable ? { color: accent.c1 } : undefined}>{formatGram(item.value)} GRAM</span>
           </div>
         </div>
         {editable && (
@@ -2610,7 +2681,7 @@ function ExtraUsernameCard({ item, accent, editable, onSaveValue, onDelete, onCl
             <button onClick={() => { onSaveValue(Number(val) || 0); onClose(); }} className="px-4 rounded-xl text-sm font-semibold text-white" style={{ background: accentGradient(accent, 90) }}>Сохранить</button>
           </div>
         )}
-        {editable && (
+        {(editable || canDelete) && (
           <button onClick={() => { onDelete(); onClose(); }} className="w-full mt-3 py-2.5 rounded-xl text-sm text-rose-400 border border-rose-900/50 hover:bg-rose-950/30">Удалить юзернейм</button>
         )}
         <button onClick={onClose} className="w-full mt-3 py-2.5 rounded-xl text-sm text-slate-300 bg-slate-800 hover:bg-slate-700">Закрыть</button>
@@ -3544,11 +3615,11 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
   function addExtra() {
     const nm = xName.trim();
     const list = profile.extraUsernames || [];
-    if (!isOwner && list.length >= 3) { setXErr("Лимит — 3 дополнительных юзернейма"); return; }
+    if (!isOwner && list.filter((x) => !x.granted).length >= 3) { setXErr("Лимит — 3 дополнительных юзернейма"); return; }
     if (nm.length < 3) { setXErr("Минимум 3 символа"); return; }
     if (nm.startsWith("_") || nm.endsWith("_")) { setXErr("Нельзя ставить _ в начале и в конце"); return; }
     if (nm.toLowerCase() === (username || "").toLowerCase() || list.some((x) => x.name.toLowerCase() === nm.toLowerCase())) { setXErr("Такой юзернейм у тебя уже есть"); return; }
-    onChangeExtras([...list, { name: nm, createdAt: Date.now(), value: Number(xVal) || 0 }]);
+    onChangeExtras([...list, { name: nm, createdAt: Date.now(), value: isAdmin ? (Number(xVal) || 0) : 0 }]);
     setXName(""); setXVal(""); setXErr("");
   }
 
@@ -3698,9 +3769,9 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
             </button>
           )}
 
-          {isAdmin && (
+          {(
             <div className="rounded-xl border border-slate-800 p-3" style={{ backgroundColor: "rgba(30,41,59,0.3)" }}>
-              <span className="text-xs text-slate-500 uppercase tracking-wide">Дополнительный юзернейм{isOwner ? " · без лимита" : " · " + (profile.extraUsernames || []).length + "/3"}</span>
+              <span className="text-xs text-slate-500 uppercase tracking-wide">Дополнительный юзернейм{isOwner ? " · без лимита" : " · " + (profile.extraUsernames || []).filter((x) => !x.granted).length + "/3"}</span>
               <div className="mt-2">
                 <ExtraUsernameChips items={profile.extraUsernames || []} accent={accent} onOpen={(it) => setXCard(it)} />
               </div>
@@ -3710,13 +3781,13 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
                   <input value={xName} onChange={(e) => { setXName(e.target.value.replace(/[^A-Za-z0-9_]/g, "").slice(0, 32)); setXErr(""); }}
                     placeholder="username" className="w-full py-2.5 bg-transparent text-white outline-none text-sm placeholder-slate-600" />
                 </div>
-                <div className="w-28 shrink-0 flex items-center rounded-xl px-3 border border-slate-700 focus-within:border-cyan-500 bg-slate-800/60">
-                  <input value={xVal} inputMode="decimal" onChange={(e) => setXVal(e.target.value.replace(/[^0-9.]/g, "").slice(0, 12))}
-                    placeholder="0" className="w-full py-2.5 bg-transparent text-white outline-none text-sm placeholder-slate-600" />
+                <div className={"w-28 shrink-0 flex items-center rounded-xl px-3 border " + (isAdmin ? "border-slate-700 focus-within:border-cyan-500 bg-slate-800/60" : "border-slate-800 bg-slate-800/30 opacity-70 cursor-not-allowed")}>
+                  <input value={isAdmin ? xVal : "0"} inputMode="decimal" disabled={!isAdmin} readOnly={!isAdmin} onChange={(e) => setXVal(e.target.value.replace(/[^0-9.]/g, "").slice(0, 12))}
+                    placeholder="0" className={"w-full py-2.5 bg-transparent outline-none text-sm placeholder-slate-600 " + (isAdmin ? "text-white" : "text-slate-500 cursor-not-allowed")} />
                   <span className="text-[10px] text-slate-500 ml-1">GRAM</span>
                 </div>
               </div>
-              <p className="text-[11px] text-slate-600 mt-1">Ценность в GRAM можно не указывать — будет 0.</p>
+              <p className="text-[11px] text-slate-600 mt-1">{isAdmin ? "Ценность в GRAM можно не указывать — будет 0." : "Ценность твоих юзернеймов — 0 GRAM. Её может назначить только администрация."}</p>
               {xErr && <p className="text-rose-400 text-xs mt-1">{xErr}</p>}
               <button onClick={addExtra} disabled={!xName.trim()}
                 className={"w-full mt-2 py-2.5 rounded-xl text-sm font-medium transition-opacity " + (xName.trim() ? "text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed")}
@@ -3726,7 +3797,7 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
             </div>
           )}
           {xCard && (
-            <ExtraUsernameCard item={xCard} accent={accent} editable
+            <ExtraUsernameCard item={xCard} accent={accent} editable={!!isAdmin} canDelete={!xCard.granted}
               onSaveValue={(v) => onChangeExtras((profile.extraUsernames || []).map((x) => (x.name === xCard.name ? { ...x, value: v } : x)))}
               onDelete={() => onChangeExtras((profile.extraUsernames || []).filter((x) => x.name !== xCard.name))}
               onClose={() => setXCard(null)} />
@@ -4205,8 +4276,7 @@ function GiftModal({ open, onClose, onSendGift, accent }) {
   useEffect(() => { if (open) { setTab("all"); setPicked(null); setComment(""); setAnon(false); } }, [open]);
   if (!open) return null;
 
-  const list = GIFTS.filter((g) => tab === "all" || (tab === "limited" && g.supply) || (tab === "free" && !g.supply));
-  const tabs = [["all", "Все"], ["limited", "Лимитированные"], ["free", "Обычные"]];
+  const list = GIFTS;
 
   return (
     <div className="absolute inset-0 z-50 flex items-end justify-center" style={{ backgroundColor: "rgba(2,6,23,0.7)" }} onClick={onClose}>
@@ -4222,18 +4292,6 @@ function GiftModal({ open, onClose, onSendGift, accent }) {
 
         {!picked ? (
           <React.Fragment>
-            <div className="flex gap-2 mb-3 overflow-x-auto shrink-0">
-              {tabs.map(([id, label]) => {
-                const on = tab === id;
-                return (
-                  <button key={id} onClick={() => setTab(id)}
-                    className={"shrink-0 px-3 py-1.5 rounded-full text-xs font-medium overflow-hidden " + (on ? "text-white" : "text-slate-400 bg-slate-800 border border-slate-700")}
-                    style={on ? { background: accentGradient(accent, 135), backgroundClip: "padding-box" } : undefined}>
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
             <div className="grid grid-cols-3 gap-2.5 overflow-y-auto pr-1 pb-2">
               {list.map((g) => {
                 const left = g.supply ? g.supply - giftSoldTotal(g, sold) : null;
@@ -4254,7 +4312,7 @@ function GiftModal({ open, onClose, onSendGift, accent }) {
           <div className="overflow-y-auto pb-1">
             <div className="w-44 mx-auto mb-3"><GiftArt gift={picked} size="lg" preview tag={picked.supply ? "Лимит." : null} /></div>
             <p className="text-center text-xs text-slate-400 mb-3">
-              {picked.supply ? "Осталось " + (picked.supply - giftSoldTotal(picked, sold)) + " из " + picked.supply + " — у каждой копии свой номер, фон и узор" : "Неограниченный выпуск — у каждой копии свой фон и узор"}
+              Обычный подарок — без ограничений по количеству
             </p>
             <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={100} placeholder="Добавить подпись (необязательно)"
               className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none mb-2" />
@@ -4286,20 +4344,7 @@ function craftTotalChance(list) {
   return Math.min(95, list.reduce((a, e) => a + craftChanceOf(e.gift), 0));
 }
 function craftBuildResult(inputs, sold) {
-  const first = normalizeGift(inputs[0].gift);
-  const base = GIFTS.find((x) => x.id === first.id) || first;
-  const total = giftSoldTotal(base, sold);
-  const inst = mintGiftInstance(base, total + 1, { fromName: "Изготовление" });
-  const srcs = inputs.map((e) => normalizeGift(e.gift));
-  const bsrc = giftPick(srcs);
-  const psrc = giftPick(srcs);
-  inst.backdrop = bsrc.backdrop;
-  inst.backdropPerm = Math.max(0.1, +((bsrc.backdropPerm || 1) * 0.7).toFixed(1));
-  inst.pattern = psrc.pattern;
-  inst.patternPerm = Math.max(0.1, +((psrc.patternPerm || 1) * 0.7).toFixed(1));
-  inst.modelPerm = giftPick(GIFT_PERMS.slice(0, 6));
-  inst.crafted = true;
-  return inst;
+  return mintTrophyNft(rollTrophyModel(), giftSoldTotal(NFT_TROPHY, sold) + 1, { fromName: "Изготовление", origin: "craft" });
 }
 function craftCountLabel(n) {
   const m10 = n % 10, m100 = n % 100;
@@ -4346,10 +4391,9 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
 
   const filled = slots.filter(Boolean);
   const chance = filled.length ? craftTotalChance(filled) : 0;
-  const first = filled[0] ? normalizeGift(filled[0].gift) : null;
-  const baseOfFirst = first ? (GIFTS.find((x) => x.id === first.id) || first) : null;
-  const nextNum = baseOfFirst ? giftSoldTotal(baseOfFirst, sold) + 1 : null;
-  const soldOut = !!(baseOfFirst && baseOfFirst.supply && nextNum > baseOfFirst.supply);
+  const first = filled[0] ? NFT_TROPHY : null;
+  const nextNum = first ? giftSoldTotal(NFT_TROPHY, sold) + 1 : null;
+  const soldOut = false;
   const busy = phase === "merge" || phase === "spin";
   const purple = demo || phase !== "idle";
   const usedIds = filled.map((e) => e.id);
@@ -4372,7 +4416,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
       const a = Math.random() * Math.PI * 2, r = 50 + Math.random() * 70;
       burst.push({ dx: Math.cos(a) * r, dy: Math.sin(a) * r, d: Math.random() * 200, s: 2 + Math.random() * 4 });
     }
-    const pool = GIFTS.map((g) => g.icon).sort(() => Math.random() - 0.5);
+    const pool = [...GIFTS.map((g) => g.icon), "🏆", "🏆"].sort(() => Math.random() - 0.5);
     const faces = [success ? inst.icon : "×" + filled.length, ...pool.slice(0, 5)];
     setFx({ fly, burst, faces });
     setResult({ success, inst });
@@ -4401,13 +4445,6 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
     { right: "8%", top: 8 }, { right: "8%", top: 92 },
   ];
   const mergeShift = [[101, 42], [101, -42], [-101, 42], [-101, -42]];
-
-  // attribute odds: how likely the new gift inherits each backdrop / symbol of the inputs
-  const attrOdds = (key) => {
-    const m = new Map();
-    filled.forEach((e) => { const g = normalizeGift(e.gift); const k = key === "bd" ? g.backdrop.name : g.pattern.name; const cur = m.get(k) || { g, n: 0 }; cur.n++; m.set(k, cur); });
-    return Array.from(m.values()).slice(0, 3).map((v) => ({ g: v.g, pct: Math.round((100 * v.n) / filled.length) }));
-  };
 
   const cubeFaceBase = { position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 16, fontSize: 34, color: "#e2f6ff", background: "linear-gradient(145deg,#12384a,#0a1f2c)", border: "1px solid rgba(103,232,249,.55)", boxShadow: "inset 0 0 14px rgba(34,211,238,.35)" };
   const faceStyles = [
@@ -4531,16 +4568,10 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
                 {demo ? "В демо-режиме ваши подарки остаются у вас." : "В случае неудачи эти подарки пропадут."}
               </p>
               <div className="flex flex-wrap justify-center gap-3 mt-3 min-h-[44px]">
-                {attrOdds("bd").map((o, i) => (
-                  <div key={"b" + i} className="flex flex-col items-center">
-                    <span className="w-7 h-7 rounded-full" style={{ background: "radial-gradient(circle at 40% 35%," + o.g.backdrop.c1 + "," + o.g.backdrop.c2 + ")", boxShadow: "0 0 8px " + o.g.backdrop.c1 + "66" }} />
-                    <span className="text-[10px] text-slate-300 mt-0.5">{o.pct}%</span>
-                  </div>
-                ))}
-                {attrOdds("pt").map((o, i) => (
-                  <div key={"p" + i} className="flex flex-col items-center">
-                    <span className="w-7 h-7 rounded-full flex items-center justify-center text-sm bg-white/10">{o.g.pattern.emoji}</span>
-                    <span className="text-[10px] text-slate-300 mt-0.5">{o.pct}%</span>
+                {(NFT_MODELS.length ? NFT_MODELS : NFT_VARIANTS).map((m) => (
+                  <div key={m.id} className="flex flex-col items-center">
+                    <span className="w-7 h-7 rounded-full flex items-center justify-center text-sm" style={{ background: "radial-gradient(circle at 40% 35%," + m.color + "," + m.color + "55)", boxShadow: "0 0 8px " + m.color + "66" }}>🏆</span>
+                    <span className="text-[10px] text-slate-300 mt-0.5">{m.permille ? m.permille / 10 : 100}%</span>
                   </div>
                 ))}
               </div>
@@ -4627,17 +4658,17 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               </div>
               {sheet === "models" ? (
                 <div className="flex flex-col gap-1.5">
-                  {GIFT_MODELS.map((m) => (
-                    <div key={m} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 text-sm">
-                      <span className="text-slate-100 flex items-center gap-2"><span>{first ? first.icon : "🎁"}</span>{m}</span>
-                      <span className="text-slate-400 text-xs">{(100 / GIFT_MODELS.length).toFixed(1)}%</span>
+                  {(NFT_MODELS.length ? NFT_MODELS : NFT_VARIANTS).map((m) => (
+                    <div key={m.id} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 text-sm">
+                      <span className="text-slate-100 flex items-center gap-2"><span>🏆</span><span style={{ color: m.color }}>{m.name}</span></span>
+                      <span className="text-slate-400 text-xs">{m.permille ? m.permille / 10 : 100}%</span>
                     </div>
                   ))}
                 </div>
               ) : (
                 <div className="text-[13px] text-slate-300 leading-relaxed flex flex-col gap-2">
                   <p>Положите в слоты от 1 до 4 подарков. Каждый даёт свою долю шанса: чем реже и дороже подарок, тем она больше. Сумма показана в кольце на наковальне (максимум 95%).</p>
-                  <p>Результат — новая копия подарка из коллекции первого слота. Фон и узор она наследует от ваших подарков с вероятностями, которые показаны кружками.</p>
+                  <p>Результат — NFT «Кубок» одной из моделей: Gold (17%), Silver (33%) или Bronze (50%). Фон и узор выпадают случайно.</p>
                   <p>При неудаче подарки из слотов пропадают. В демо-режиме ничего не списывается и не добавляется — можно спокойно пробовать.</p>
                 </div>
               )}
@@ -7249,7 +7280,7 @@ function SideToggle({ value, onChange }) {
   );
 }
 
-function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift, people, isOwner, netEnabled, onBanUser, ownerKeySaved, onSaveOwnerKey, onReloadPeople, netUsers, onUserAction, onDeleteUser }) {
+function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift, people, isOwner, netEnabled, onBanUser, ownerKeySaved, onSaveOwnerKey, onReloadPeople, netUsers, onUserAction, onDeleteUser, onGrantRemote, onTakeGift }) {
   const [userQ, setUserQ] = useState("");
   const [userSheet, setUserSheet] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -7352,6 +7383,14 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
   const isChatDeleted = selectedChat !== "me" && !!((chats || []).find((c) => String(c.id) === String(selectedChat)) || {}).deleted;
   const [grantStarsAmount, setGrantStarsAmount] = useState("100");
   const [grantGiftId, setGrantGiftId] = useState(GIFTS[0].id);
+  const [nftOn, setNftOn] = useState(false);
+  const [nftVariant, setNftVariant] = useState("original");
+  const [nftNum, setNftNum] = useState("");
+  const [xuName, setXuName] = useState("");
+  const [xuVal, setXuVal] = useState("");
+  const remoteMode = isNetUser && isOwner && netEnabled;
+  const selectedNetUser = remoteMode ? (netUsers || []).find((x) => x.id === String(selectedChat)) : null;
+  const [grantGramAmount, setGrantGramAmount] = useState("10");
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -7399,6 +7438,33 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
                 Переключитесь на вкладку «Бейджики и верификация», чтобы выдать этому аккаунту галочку подтверждения, готовые бейджики или создать свои.
               </p>
             </div>
+
+            {remoteMode && selectedNetUser && (
+              <React.Fragment>
+                <p className="text-xs text-slate-500 uppercase tracking-wide mb-2 mt-5">Дополнительные юзернеймы</p>
+                <div className="border border-slate-800 rounded-2xl p-4 bg-slate-900/60 space-y-3">
+                  {(selectedNetUser.extras || []).length === 0 && <p className="text-xs text-slate-600">Пока нет ни одного.</p>}
+                  {(selectedNetUser.extras || []).map((x) => (
+                    <div key={x.name} className="flex items-center gap-2">
+                      <span className="flex-1 min-w-0 truncate text-sm text-white">@{x.name}{x.granted ? <span className="text-[10px] text-slate-500"> · выдан</span> : null}</span>
+                      <input defaultValue={String(x.value || 0)} inputMode="decimal" onBlur={(e) => { const v = Number(e.target.value.replace(/[^0-9.]/g, "")) || 0; if (v !== (x.value || 0)) onGrantRemote(selectedChat, { kind: "extra_set", name: x.name, value: v }); }}
+                        className="w-24 bg-slate-800 border border-slate-700 text-white rounded-lg px-2 py-1.5 text-xs outline-none text-right" />
+                      <span className="text-[10px] text-slate-500">GRAM</span>
+                      <button onClick={() => onGrantRemote(selectedChat, { kind: "extra_del", name: x.name })} className="text-rose-400 text-xs px-1">✕</button>
+                    </div>
+                  ))}
+                  <div className="flex gap-2 pt-1">
+                    <input value={xuName} onChange={(e) => setXuName(e.target.value.replace(/[^A-Za-z0-9_]/g, "").slice(0, 32))} placeholder="username"
+                      className="flex-1 min-w-0 bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2.5 text-sm outline-none" />
+                    <input value={xuVal} onChange={(e) => setXuVal(e.target.value.replace(/[^0-9.]/g, "").slice(0, 12))} placeholder="GRAM" inputMode="decimal"
+                      className="w-24 shrink-0 bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-2.5 text-sm outline-none" />
+                  </div>
+                  <button disabled={xuName.length < 3} onClick={async () => { const r = await onGrantRemote(selectedChat, { kind: "extra_add", name: xuName, value: Number(xuVal) || 0 }); if (r) { setXuName(""); setXuVal(""); } }}
+                    className="w-full py-2.5 rounded-xl text-sm font-medium text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>+ Выдать юзернейм</button>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">Выданные юзернеймы не считаются в лимит 3 и пользователь не может их удалить. Цену (GRAM) меняешь только ты.</p>
+                </div>
+              </React.Fragment>
+            )}
 
             <p className="text-xs text-slate-500 uppercase tracking-wide mb-2 mt-5">Статус аккаунта</p>
             <div className="border border-slate-800 rounded-2xl p-4 bg-slate-900/60 space-y-4">
@@ -7669,12 +7735,15 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
 
         {tab === "economy" && (
           <React.Fragment>
+            <PersonPickerBar person={selectedPerson} onOpen={() => { if (onReloadPeople) onReloadPeople(); setPickerOpen(true); }} accent={accent} count={(people || []).length} />
+            {!remoteMode && (
             <div className="border border-amber-900/40 rounded-2xl p-4 mb-5" style={{ background: "linear-gradient(90deg,#78350F33,#0f172a)" }}>
               <p className="text-xs text-slate-500 uppercase tracking-wide mb-1">Баланс NovaGram Stars</p>
               <p className="text-2xl font-bold text-amber-300">⭐ {starsBalance}</p>
             </div>
+            )}
 
-            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Выдать или забрать звёзды (себе)</p>
+            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">{remoteMode ? "Выдать или забрать звёзды — " + selectedChatName : "Выдать или забрать звёзды (себе)"}</p>
             <div className="flex items-center gap-2 mb-6">
               <input
                 type="number" min="1" value={grantStarsAmount}
@@ -7682,40 +7751,84 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
                 className="flex-1 bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none"
               />
               <button
-                onClick={() => { const n = parseInt(grantStarsAmount, 10); if (n > 0) onGrantStars(n); }}
+                onClick={() => { const n = parseInt(grantStarsAmount, 10); if (n > 0) { if (remoteMode) onGrantRemote(selectedChat, { kind: "stars", amount: n }, "Звёзды выданы"); else onGrantStars(n); } }}
                 className="px-5 py-3 rounded-xl text-sm font-semibold text-white shrink-0 transition-opacity hover:opacity-90"
                 style={{ background: accentGradient(accent, 90) }}
               >
                 Выдать
               </button>
               <button
-                onClick={() => { const n = parseInt(grantStarsAmount, 10); if (n > 0) onGrantStars(-n); }}
+                onClick={() => { const n = parseInt(grantStarsAmount, 10); if (n > 0) { if (remoteMode) onGrantRemote(selectedChat, { kind: "stars", amount: -n }, "Звёзды списаны"); else onGrantStars(-n); } }}
                 className="px-4 py-3 rounded-xl text-sm font-semibold text-rose-300 border border-rose-900/60 shrink-0 hover:bg-rose-950/40 transition-colors"
               >
                 Забрать
               </button>
             </div>
 
-            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Выдать подарок аккаунту</p>
-            <div className="grid grid-cols-4 gap-2 mb-3">
-              {GIFTS.map((g) => (
-                <button
-                  key={g.id}
-                  onClick={() => setGrantGiftId(g.id)}
-                  className={"aspect-square rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-colors " +
-                    (grantGiftId === g.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40 hover:bg-slate-800")}
-                >
-                  <span className="text-2xl">{g.icon}</span>
-                  <span className="text-[9px] text-slate-500">⭐{g.price}</span>
-                </button>
-              ))}
+            {remoteMode && (
+              <React.Fragment>
+                <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Выдать или забрать GRAM — {selectedChatName}</p>
+                <div className="flex items-center gap-2 mb-6">
+                  <input value={grantGramAmount} inputMode="decimal" onChange={(e) => setGrantGramAmount(e.target.value.replace(/[^0-9.]/g, "").slice(0, 12))}
+                    className="flex-1 bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none" />
+                  <button onClick={() => { const n = Number(grantGramAmount); if (n > 0) onGrantRemote(selectedChat, { kind: "gram", amount: n }, "GRAM выдан"); }}
+                    className="px-5 py-3 rounded-xl text-sm font-semibold text-white shrink-0" style={{ background: accentGradient(accent, 90) }}>Выдать</button>
+                  <button onClick={() => { const n = Number(grantGramAmount); if (n > 0) onGrantRemote(selectedChat, { kind: "gram", amount: -n }, "GRAM списан"); }}
+                    className="px-4 py-3 rounded-xl text-sm font-semibold text-rose-300 border border-rose-900/60 shrink-0">Забрать</button>
+                </div>
+              </React.Fragment>
+            )}
+
+            <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Выдать или забрать подарок — {selectedChatName}</p>
+            <div className="flex items-center justify-between px-1 py-2 mb-1">
+              <span className="text-sm text-slate-200">NFT (Кубок с уникальным номером)</span>
+              <Switch checked={nftOn} onChange={() => setNftOn(!nftOn)} accent={accent} />
             </div>
+            {!nftOn ? (
+              <div className="grid grid-cols-4 gap-2 mb-3">
+                {GIFTS.map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setGrantGiftId(g.id)}
+                    className={"aspect-square rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-colors " +
+                      (grantGiftId === g.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40 hover:bg-slate-800")}
+                  >
+                    <span className="text-2xl">{g.icon}</span>
+                    <span className="text-[9px] text-slate-500">⭐{g.price}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <React.Fragment>
+                <div className="grid grid-cols-4 gap-2 mb-3">
+                  {NFT_VARIANTS.map((v) => (
+                    <button
+                      key={v.id}
+                      onClick={() => setNftVariant(v.id)}
+                      className={"aspect-square rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-colors " +
+                        (nftVariant === v.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40 hover:bg-slate-800")}
+                    >
+                      <span className="text-2xl">🏆</span>
+                      <span className="text-[10px] font-semibold" style={{ color: v.color }}>{v.name}</span>
+                    </button>
+                  ))}
+                </div>
+                <input value={nftNum} inputMode="numeric" onChange={(e) => setNftNum(e.target.value.replace(/\D/g, "").slice(0, 7))} placeholder="Номер NFT (пусто — по порядку)"
+                  className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none mb-2" />
+              </React.Fragment>
+            )}
             <button
-              onClick={() => onGrantGift(selectedChat, GIFTS.find((g) => g.id === grantGiftId))}
+              onClick={() => onGrantGift(selectedChat, GIFTS.find((g) => g.id === grantGiftId), { nft: nftOn, num: Number(nftNum) || 0, variant: nftVariant })}
               className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium text-white transition-opacity hover:opacity-90"
               style={{ background: accentGradient(accent, 90) }}
             >
-              <IconGift className="w-4 h-4" /> Выдать «{(GIFTS.find((g) => g.id === grantGiftId) || {}).name}» — {selectedChatName}
+              <IconGift className="w-4 h-4" /> Выдать «{nftOn ? "Кубок " + nftVariant : (GIFTS.find((g) => g.id === grantGiftId) || {}).name}»{nftOn ? " (NFT)" : ""} — {selectedChatName}
+            </button>
+            <button
+              onClick={() => onTakeGift(selectedChat, GIFTS.find((g) => g.id === grantGiftId), nftOn, nftVariant)}
+              className="w-full mt-2 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium text-rose-300 border border-rose-900/60 hover:bg-rose-950/40 transition-colors"
+            >
+              Забрать «{nftOn ? "Кубок " + nftVariant : (GIFTS.find((g) => g.id === grantGiftId) || {}).name}»{nftOn ? " (NFT)" : ""}
             </button>
           </React.Fragment>
         )}
@@ -7900,7 +8013,7 @@ function App() {
   const [hiddenFolders, setHiddenFolders] = useState(saved.hiddenFolders || []);
   const [messages, setMessages] = useState(() => {
     const m = saved.messages || START_MESSAGES; const out = {};
-    Object.keys(m).forEach((k) => { out[k] = (m[k] || []).filter((x) => !(x && x.type === "gift" && x.gift && !GIFTS.some((g) => g.id === x.gift.id))); });
+    Object.keys(m).forEach((k) => { out[k] = (m[k] || []).filter((x) => !(x && x.type === "gift" && x.gift && !giftAllowed(x.gift))); });
     return out;
   });
   const [profile, setProfile] = useState(saved.profile || {
@@ -7920,7 +8033,7 @@ function App() {
   const [starsHistory, setStarsHistory] = useState(saved.starsHistory || []);
   const [receivedGifts, setReceivedGifts] = useState(() => {
     const r = saved.receivedGifts || {}; const out = {};
-    Object.keys(r).forEach((k) => { out[k] = (r[k] || []).filter((e) => e && e.gift && GIFTS.some((x) => x.id === e.gift.id)); });
+    Object.keys(r).forEach((k) => { out[k] = (r[k] || []).filter((e) => e && e.gift && giftAllowed(e.gift)); });
     return out;
   });
   const [giftSold, setGiftSold] = useState(saved.giftSold || {});
@@ -8135,6 +8248,17 @@ function App() {
       setBadgesByChat((prev) => (prev.me && prev.me._srv ? { ...prev, me: DEFAULT_MARKS } : prev));
     }
     if (isOwnerNow !== undefined) setNetSession((ns) => (ns && !!ns.isOwner !== !!isOwnerNow ? { ...ns, isOwner: !!isOwnerNow } : ns));
+    if (Array.isArray(me.extras)) {
+      setProfile((pr) => {
+        const local = pr.extraUsernames || [];
+        const srv = me.extras;
+        const key = (x) => String(x.name).toLowerCase();
+        const next = local.map((x) => { const o = srv.find((e) => key(e) === key(x)); return o ? { ...x, value: o.value, granted: !!o.granted } : { ...x, granted: false }; });
+        srv.forEach((o) => { if (o.granted && !next.some((x) => key(x) === key(o))) next.push({ name: o.name, createdAt: o.createdAt, value: o.value, granted: true }); });
+        const same = next.length === local.length && next.every((x, i) => x.name === local[i].name && x.value === local[i].value && !!x.granted === !!local[i].granted);
+        return same ? pr : { ...pr, extraUsernames: next };
+      });
+    }
   }
 
   // Browser / swipe-back navigation: go to the previous in-app screen instead of leaving the site.
@@ -8195,6 +8319,34 @@ function App() {
     if (!m || !m.from || !netSession) return;
     netApi(serverUrl, "/api/ack", { token: netSession.token, ids: [m.id] }).catch(() => {});
     const cid = Number(m.from.id);
+    if (m.type === "grant") {
+      if (creditedRef.current.has(m.id)) return;
+      creditedRef.current.add(m.id);
+      let g = null; try { g = JSON.parse(m.content); } catch (e) {}
+      if (!g) return;
+      if (g.kind === "stars") {
+        const d = Number(g.amount) || 0;
+        if (d > 0) { logStars("Выдано администратором", d); showToast("⭐ Вам выдали " + d + " Stars"); }
+        else if (d < 0) { const take = Math.min(starsBalance, -d); if (take > 0) logStars("Списано администратором", -take); showToast("⭐ Администратор забрал " + take + " Stars"); }
+      } else if (g.kind === "gram") {
+        const d = Number(g.amount) || 0;
+        setGramBalance((b) => Math.max(0, Math.round((b + d) * 100) / 100));
+        showToast(d > 0 ? "💎 Вам выдали " + formatGramShort(d) + " GRAM" : "💎 Администратор забрал " + formatGramShort(-d) + " GRAM");
+      } else if (g.kind === "gift" && g.gift && giftAllowed(g.gift)) {
+        const gf = normalizeGift(g.gift); gf.fromName = "NovaGram";
+        addReceivedGift("me", gf);
+        showToast("🎁 Вам выдали подарок «" + gf.name + "»" + (gf.crafted ? " (NFT)" : ""));
+      } else if (g.kind === "gift_take") {
+        const mine = receivedGifts.me || [];
+        const hit = mine.find((e) => e.gift && e.gift.id === g.giftId && !!e.gift.crafted === !!g.nft && (!g.variant || e.gift.variant === g.variant));
+        if (hit) {
+          setReceivedGifts((prev) => ({ ...prev, me: (prev.me || []).filter((e) => e.id !== hit.id) }));
+          setPinnedGiftIds((prev) => prev.filter((id) => id !== hit.id));
+        }
+        showToast("🎁 Администратор забрал подарок");
+      }
+      return;
+    }
     let incomingText = m.content;
     if (m.type === "gram") {
       const amount = Math.max(0, Math.min(1000000, Number(m.content) || 0));
@@ -8208,7 +8360,7 @@ function App() {
     let giftObj = null;
     if (m.type === "gift") {
       try { giftObj = normalizeGift(JSON.parse(m.content)); } catch (e) { giftObj = null; }
-      if (!giftObj || !GIFTS.some((x) => x.id === giftObj.id)) return;
+      if (!giftObj || !giftAllowed(giftObj)) return;
       giftObj.fromName = m.from.name;
       const already = (messages[cid] || []).some((x) => x.netId === m.id);
       if (!already) addReceivedGift("me", giftObj);
@@ -8661,7 +8813,7 @@ function App() {
   }
 
   function handleStarterPack() {
-    const picks = ["heart", "rose", "cake", "teddy"].map((id) => GIFTS.find((g) => g.id === id));
+    const picks = ["heart", "rose", "box", "teddy"].map((id) => GIFTS.find((g) => g.id === id));
     setReceivedGifts((prev) => ({
       ...prev,
       me: [...(prev.me || []), ...picks.map((b, i) => ({ id: Date.now() + i + Math.random(), gift: mintGiftInstance(b, giftSoldTotal(b, giftSold) + 1 + i * 0, { fromName: "NovaGram" }), time: nowLabel() }))],
@@ -8757,14 +8909,48 @@ function App() {
     showToast("⭐ +" + amount + " Stars выдано");
   }
 
-  function handleGrantGift(chatId, base) {
+  async function handleGrantRemote(target, body, okText) {
+    if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return null; }
+    try {
+      const r = await netApi(serverUrl, "/api/grant", { token: netSession.token, target: String(target), ...body });
+      if (!r || r.error) { showToast((r && r.error) || "Ошибка"); return null; }
+      if (r.extras) setNetUsers((prev) => prev.map((u) => (u.id === String(target) ? { ...u, extras: r.extras } : u)));
+      showToast(okText || (r.delivered === false ? "Готово — применится, когда человек зайдёт" : "Готово"));
+      return r;
+    } catch (e) { showToast("Нет связи с сервером"); return null; }
+  }
+
+  function handleTakeGift(chatId, base0, nft, variant) {
+    const base = nft ? NFT_TROPHY : base0;
+    if (!base) return;
+    if (serverUrl && netSession && netSession.isOwner && chatId !== "me" && netUsers.some((u) => u.id === String(chatId))) {
+      handleGrantRemote(chatId, { kind: "gift_take", giftId: base.id, nft: !!nft, variant: nft ? (variant || "") : "" }, "Забираем подарок");
+      return;
+    }
+    const mine = (receivedGifts[chatId] || []);
+    const hit = mine.find((e) => e.gift && e.gift.id === base.id && !!e.gift.crafted === !!nft && (!nft || !variant || e.gift.variant === variant));
+    if (!hit) { showToast("Такого подарка нет"); return; }
+    setReceivedGifts((prev) => ({ ...prev, [chatId]: (prev[chatId] || []).filter((e) => e.id !== hit.id) }));
+    setPinnedGiftIds((prev) => prev.filter((id) => id !== hit.id));
+    showToast("Подарок забран");
+  }
+
+  function handleGrantGift(chatId, base0, opts) {
+    const o = opts || {};
+    const base = o.nft ? NFT_TROPHY : base0;
     if (!chatId || !base) return;
+    if (serverUrl && netSession && netSession.isOwner && chatId !== "me" && netUsers.some((u) => u.id === String(chatId))) {
+      const inst0 = o.nft ? mintTrophyNft(o.variant || "original", o.num || (giftSoldTotal(NFT_TROPHY, giftSold) + 1), { fromName: "NovaGram" }) : mintGiftInstance(base, 0, { fromName: "NovaGram" });
+      if (o.nft) setGiftSold((prev) => ({ ...prev, trophy: (prev.trophy || 0) + 1 }));
+      handleGrantRemote(chatId, { kind: "gift", gift: inst0 }, "Подарок выдан");
+      return;
+    }
     const total = giftSoldTotal(base, giftSold);
     if (base.supply && total >= base.supply) {
       showToast("Подарок распродан — выдать нельзя");
       return;
     }
-    const gift = mintGiftInstance(base, total + 1, { fromName: "NovaGram" });
+    const gift = o.nft ? mintTrophyNft(o.variant || "original", o.num || total + 1, { fromName: "NovaGram" }) : mintGiftInstance(base, total + 1, { fromName: "NovaGram" });
     setGiftSold((prev) => ({ ...prev, [base.id]: (prev[base.id] || 0) + 1 }));
     if (chatId !== "me") {
       const newMsg = { id: Date.now(), mine: true, type: "gift", gift, time: nowLabel() };
@@ -9216,6 +9402,8 @@ function App() {
           starsBalance={starsBalance}
           onGrantStars={handleGrantStars}
           onGrantGift={handleGrantGift}
+          onGrantRemote={handleGrantRemote}
+          onTakeGift={handleTakeGift}
         />
       )}
 

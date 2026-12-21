@@ -77,6 +77,7 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.so
 // The owner (one number) is the "developer" account: username @nova is reserved for it, and only it can publish a badge / extra usernames.
 const ownerNumber = () => db.owner || process.env.OWNER_NUMBER || ADMIN_NUMBER;
 const RESERVED = ["nova", "novagram"];
+const GZ = {};
 const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
 const pub = (u) => Object.assign(pubLite(u), { avatar: u.avatar || "" });
 const ownerPub = () => { const n = ownerNumber(); return db.users[n] ? pub(db.users[n]) : { id: n, name: "Nova", username: "Nova", bio: "", badge: null, extras: [], card: null, marks: null, created: 0, avatarV: 0, upd: {}, avatar: "" }; };
@@ -112,14 +113,22 @@ function cleanGift(raw) {
     num: n(g.num, 0, 1e9), uid: str(g.uid, 40), crafted: !!g.crafted, anonymous: !!g.anonymous,
     backdrop: g.backdrop ? { name: str(g.backdrop.name, 30), c1: str(g.backdrop.c1, 9), c2: str(g.backdrop.c2, 9) } : null,
     model: str(g.model, 20), pattern: g.pattern ? { name: str(g.pattern.name, 30), emoji: str(g.pattern.emoji, 8) } : null,
-    modelPerm: n(g.modelPerm, 0, 3), backdropPerm: n(g.backdropPerm, 0, 3), patternPerm: n(g.patternPerm, 0, 3),
-    comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
+    modelPerm: n(g.modelPerm, 0, 100), backdropPerm: n(g.backdropPerm, 0, 3), patternPerm: n(g.patternPerm, 0, 3),
+    variant: str(g.variant, 12), origin: str(g.origin, 12), comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
   };
 }
 function cleanAvatar(v) { return typeof v === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(v) && v.length <= 30000 ? v : null; }
 function cleanExtras(a, max) {
   if (!Array.isArray(a)) return [];
-  return a.slice(0, max || 3).map((x) => ({ name: String((x && x.name) || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 32), createdAt: Number(x && x.createdAt) || Date.now(), value: Math.max(0, Number(x && x.value) || 0) })).filter((x) => x.name);
+  return a.slice(0, max || 3).map((x) => ({ name: String((x && x.name) || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 32), createdAt: Number(x && x.createdAt) || Date.now(), value: Math.max(0, Number(x && x.value) || 0), granted: !!(x && x.granted) })).filter((x) => x.name);
+}
+// Regular users can't set a value or "granted" flag: values come only from the server (the owner sets them).
+function userExtras(incoming, existing) {
+  const old = Array.isArray(existing) ? existing : [];
+  const keep = old.filter((x) => x.granted);
+  const have = new Set(keep.map((x) => x.name.toLowerCase()));
+  const own = cleanExtras(incoming, 50).filter((x) => { const k = x.name.toLowerCase(); if (have.has(k)) return false; have.add(k); return true; }).slice(0, 3);
+  return keep.concat(own.map((x) => { const o = old.find((e) => e.name.toLowerCase() === x.name.toLowerCase()); return { name: x.name, createdAt: o ? o.createdAt : Date.now(), value: o ? o.value : 0, granted: false }; }));
 }
 function send(res, code, obj) {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Methods": "GET,POST,OPTIONS" });
@@ -163,11 +172,14 @@ const server = http.createServer(async (req, res) => {
   const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?";
   if (req.method === "OPTIONS") return send(res, 204, {});
   try {
-    if (req.method === "GET" && /^\/anims\/[a-z0-9_-]{1,40}\.webp$/.test(url.pathname)) {
+    if (req.method === "GET" && /^\/anims\/[a-z0-9_-]{1,40}\.(webp|json)$/.test(url.pathname)) {
       try {
         const nm = path.basename(url.pathname);
         let f; try { f = fs.readFileSync(path.join(__dirname, "anims", nm)); } catch (e1) { f = fs.readFileSync(path.join(__dirname, nm)); }   // also works if the files were uploaded to the repo root
-        res.writeHead(200, { "Content-Type": "image/webp", "Cache-Control": "public, max-age=604800", "Access-Control-Allow-Origin": "*" });
+        const isJson = nm.endsWith(".json");
+        const hd = { "Content-Type": isJson ? "application/json; charset=utf-8" : "image/webp", "Cache-Control": "public, max-age=604800", "Access-Control-Allow-Origin": "*" };
+        if (isJson && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) { hd["Content-Encoding"] = "gzip"; hd["Vary"] = "Accept-Encoding"; f = (GZ[nm] = GZ[nm] || require("zlib").gzipSync(f)); }
+        res.writeHead(200, hd);
         return res.end(f);
       } catch (e) { res.writeHead(404); return res.end(); }
     }
@@ -286,10 +298,42 @@ const server = http.createServer(async (req, res) => {
         if (av !== null && av !== (me.avatar || "")) { me.avatar = av; me.avatarV = Date.now(); if (av) me.upd.avatar = me.avatarV; }
       }
       if (b.card !== undefined) me.card = cleanCard(b.card);
-      if (b.extras !== undefined) me.extras = cleanExtras(b.extras, nowOwner ? 100 : 3);
+      if (b.extras !== undefined) me.extras = nowOwner ? cleanExtras(b.extras, 100) : userExtras(b.extras, me.extras);
       if (nowOwner) { if (b.badge !== undefined) me.badge = cleanBadge(b.badge); if (b.marks !== undefined) me.marks = cleanMarks(b.marks); }
       me.synced = true;
       save(); return send(res, 200, { me: pub(me), isOwner: nowOwner });
+    }
+
+    if (url.pathname === "/api/grant") {
+      if (!isOwner) return send(res, 403, { error: "Только владелец" });
+      const t = String(b.target || "").replace(/\D/g, "");
+      const target = db.users[t];
+      if (!target) return send(res, 404, { error: "Пользователь не найден" });
+      const kind = String(b.kind || "");
+      const nm = (v) => String(v || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 32);
+      if (kind === "extra_add" || kind === "extra_set" || kind === "extra_del") {
+        const name = nm(b.name);
+        if (name.length < 3) return send(res, 400, { error: "Минимум 3 символа" });
+        target.extras = Array.isArray(target.extras) ? target.extras : [];
+        const i = target.extras.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+        const value = Math.max(0, Math.min(1e12, Number(b.value) || 0));
+        if (kind === "extra_del") { if (i >= 0) target.extras.splice(i, 1); }
+        else if (i >= 0) { target.extras[i].value = value; target.extras[i].granted = true; }
+        else if (kind === "extra_add") { if (target.extras.length >= 100) return send(res, 400, { error: "Слишком много" }); target.extras.push({ name, createdAt: Date.now(), value, granted: true }); }
+        else return send(res, 404, { error: "Такого юзернейма у пользователя нет" });
+        save(); push(t, "profile", { me: pub(target) });
+        return send(res, 200, { ok: true, extras: target.extras });
+      }
+      let payload = null;
+      if (kind === "stars" || kind === "gram") { const d = Math.round(Number(b.amount) || 0); if (!d || Math.abs(d) > 1e9) return send(res, 400, { error: "Неверная сумма" }); payload = { kind, amount: d }; }
+      else if (kind === "gift") { const g = cleanGift(JSON.stringify(b.gift || {})); if (!g) return send(res, 400, { error: "Неверный подарок" }); payload = { kind, gift: g }; }
+      else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 12) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); }
+      else return send(res, 400, { error: "Неизвестное действие" });
+      const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to: t, type: "grant", content: JSON.stringify(payload), ts: Date.now() };
+      (db.inbox[t] = db.inbox[t] || []).push(m);
+      if (db.inbox[t].length > 500) db.inbox[t].shift();
+      save();
+      return send(res, 200, { ok: true, delivered: push(t, "message", m) });
     }
 
     if (url.pathname === "/api/users" || url.pathname === "/api/mark" || url.pathname === "/api/ban" || url.pathname === "/api/delete") {

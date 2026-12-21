@@ -103,6 +103,19 @@ function cleanMarks(m) {
     label: ["scam", "fake", "check"].includes(m.label) ? m.label : "",
   };
 }
+function cleanGift(raw) {
+  let g; try { g = JSON.parse(raw); } catch (e) { return null; }
+  if (!g || typeof g !== "object" || !g.id) return null;
+  const n = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+  return {
+    id: str(g.id, 24), name: str(g.name, 40), icon: str(g.icon, 8), price: n(g.price, 0, 1e6), bg: str(g.bg, 60),
+    num: n(g.num, 0, 1e9), uid: str(g.uid, 40), crafted: !!g.crafted, anonymous: !!g.anonymous,
+    backdrop: g.backdrop ? { name: str(g.backdrop.name, 30), c1: str(g.backdrop.c1, 9), c2: str(g.backdrop.c2, 9) } : null,
+    model: str(g.model, 20), pattern: g.pattern ? { name: str(g.pattern.name, 30), emoji: str(g.pattern.emoji, 8) } : null,
+    modelPerm: n(g.modelPerm, 0, 3), backdropPerm: n(g.backdropPerm, 0, 3), patternPerm: n(g.patternPerm, 0, 3),
+    comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
+  };
+}
 function cleanAvatar(v) { return typeof v === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(v) && v.length <= 30000 ? v : null; }
 function cleanExtras(a, max) {
   if (!Array.isArray(a)) return [];
@@ -150,6 +163,14 @@ const server = http.createServer(async (req, res) => {
   const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?";
   if (req.method === "OPTIONS") return send(res, 204, {});
   try {
+    if (req.method === "GET" && /^\/anims\/[a-z0-9_-]{1,40}\.webp$/.test(url.pathname)) {
+      try {
+        const nm = path.basename(url.pathname);
+        let f; try { f = fs.readFileSync(path.join(__dirname, "anims", nm)); } catch (e1) { f = fs.readFileSync(path.join(__dirname, nm)); }   // also works if the files were uploaded to the repo root
+        res.writeHead(200, { "Content-Type": "image/webp", "Cache-Control": "public, max-age=604800", "Access-Control-Allow-Origin": "*" });
+        return res.end(f);
+      } catch (e) { res.writeHead(404); return res.end(); }
+    }
     if (url.pathname === "/api/health") return send(res, 200, { ok: true, app: "novagram" });
     if (url.pathname === "/admin") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(ADMIN_PAGE); }
     if (url.pathname === "/" || url.pathname === "/index.html") {
@@ -176,7 +197,7 @@ const server = http.createServer(async (req, res) => {
       if (limited("find:" + me.id, 30, 60000)) return send(res, 429, { error: "too many requests" });
       const q = String(url.searchParams.get("q") || "").trim().replace(/^@/, "").toLowerCase();
       const digits = q.replace(/[\s+()-]/g, "");
-      const u = Object.values(db.users).find((x) => (/^\d+$/.test(digits) && x.id === digits) || (q && (x.username === q || (x.id === ownerNumber() && q === "nova"))));
+      const u = Object.values(db.users).find((x) => (/^\d+$/.test(digits) && x.id === digits) || (q && (x.username === q || (x.id === ownerNumber() && q === "nova") || (Array.isArray(x.extras) && x.extras.some((e) => String(e.name).toLowerCase() === q)))));
       if (!u || db.revoked.includes(u.id)) return send(res, 404, { error: "not found" });
       return send(res, 200, { user: pub(u) });
     }
@@ -271,7 +292,7 @@ const server = http.createServer(async (req, res) => {
       save(); return send(res, 200, { me: pub(me), isOwner: nowOwner });
     }
 
-    if (url.pathname === "/api/users" || url.pathname === "/api/mark" || url.pathname === "/api/ban") {
+    if (url.pathname === "/api/users" || url.pathname === "/api/mark" || url.pathname === "/api/ban" || url.pathname === "/api/delete") {
       if (!isOwner) return send(res, 403, { error: "Только владелец" });
       if (url.pathname === "/api/users") {
         return send(res, 200, { users: Object.values(db.users).filter((u) => u.id !== me.id).slice(0, 300).map((u) => Object.assign(pub(u), { banned: db.revoked.includes(u.id) })) });
@@ -284,6 +305,13 @@ const server = http.createServer(async (req, res) => {
         push(t, "profile", { me: pub(target) });
         return send(res, 200, { ok: true });
       }
+      if (url.pathname === "/api/delete") {
+        if (t === me.id) return send(res, 400, { error: "Себя удалить нельзя" });
+        const set0 = clients.get(t); if (set0) for (const r of set0) r.end();
+        delete db.users[t]; delete db.inbox[t]; if (db.claims) delete db.claims[t];
+        if (!db.revoked.includes(t)) db.revoked.push(t);
+        save(); return send(res, 200, { ok: true });
+      }
       db.revoked = db.revoked.includes(t) ? db.revoked.filter((x) => x !== t) : db.revoked.concat(t);
       const set = clients.get(t); if (set) for (const r of set) r.end();
       save(); return send(res, 200, { ok: true, banned: db.revoked.includes(t) });
@@ -294,12 +322,17 @@ const server = http.createServer(async (req, res) => {
       const to = String(b.to || "").replace(/\D/g, "");
       const target = db.users[to];
       if (!target || db.revoked.includes(to)) return send(res, 404, { error: "Пользователь не найден" });
-      const type = b.type === "sticker" ? "sticker" : b.type === "gram" ? "gram" : "text";
+      const type = b.type === "sticker" ? "sticker" : b.type === "gram" ? "gram" : b.type === "gift" ? "gift" : "text";
       let content = String(b.content || "").slice(0, 4000);
       if (type === "gram") {
         const amt = Math.round(Number(content) * 100) / 100;
         if (!(amt > 0) || amt > 1e6) return send(res, 400, { error: "Неверная сумма" });
         content = String(amt);
+      }
+      if (type === "gift") {
+        const g = cleanGift(content);
+        if (!g) return send(res, 400, { error: "Неверный подарок" });
+        content = JSON.stringify(g);
       }
       if (!content.trim()) return send(res, 400, { error: "empty" });
       const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to, type, content, ts: Date.now() };

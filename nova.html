@@ -1434,6 +1434,104 @@ function GiftArt({ gift, size, tag, preview, animate }) {
 }
 
 const GiftActions = { upgrade: null };
+
+/* ---------- Gift shop (Settings -> Подарки): buy a gift and send it to anyone, or to yourself ---------- */
+function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound }) {
+  const people = chats.filter((c) => c.kind === "personal" && !c.bot);
+  const selfChat = people.find((c) => c.saved);
+  const [to, setTo] = useState(selfChat ? selfChat.id : (people[0] && people[0].id));
+  const [picked, setPicked] = useState(null);
+  const [comment, setComment] = useState("");
+  const [anon, setAnon] = useState(false);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState(null);
+  useEffect(() => {
+    setFound(null);
+    const qq = q.trim();
+    if (!onFind || qq.replace(/^@/, "").length < 3) return;
+    let dead = false;
+    const tm = setTimeout(() => { onFind(qq).then((u) => { if (!dead) setFound(u || null); }).catch(() => {}); }, 450);
+    return () => { dead = true; clearTimeout(tm); };
+  }, [q]);
+  const mine = (receivedGifts && receivedGifts.me) || [];
+  const originals = mine.filter((e) => e.gift && e.gift.crafted && e.gift.variant === "original");
+  const target = people.find((c) => c.id === to);
+  const list = people.filter((c) => !q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const send = () => { if (!picked || !target) return; onSend(picked, { comment, anonymous: anon, chatId: target.id }); setPicked(null); setComment(""); setAnon(false); };
+  return (
+    <div className="absolute inset-0 z-40 bg-slate-950 flex flex-col">
+      <div className="flex items-center gap-2 px-3 py-3 border-b border-slate-800 shrink-0">
+        <button onClick={onBack} aria-label="Назад" className="w-9 h-9 rounded-full flex items-center justify-center text-slate-300 hover:bg-slate-800">‹</button>
+        <p className="font-display text-white text-lg font-semibold flex-1">Подарки</p>
+        <span className="text-amber-300 text-sm font-semibold px-3 py-1 rounded-full bg-amber-950/50">⭐ {starsBalance}</span>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 pb-8">
+        <p className="text-xs text-slate-500 uppercase tracking-wide mt-4 mb-2">Кому отправить</p>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Контакт, @username или номер" className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm outline-none mb-2" />
+        <div className="flex gap-2 overflow-x-auto pb-2">
+          {list.map((c) => (
+            <button key={c.id} onClick={() => setTo(c.id)} className={"shrink-0 flex flex-col items-center w-16 rounded-xl p-2 border transition-colors " + (to === c.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40")}>
+              <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={{ background: accentGradient(accent, 135) }}>{c.saved ? "🔖" : (c.name || "?").trim().charAt(0).toUpperCase()}</span>
+              <span className="text-[10px] text-slate-300 mt-1 truncate w-full text-center">{c.saved ? "Себе" : c.name}</span>
+            </button>
+          ))}
+          {found && !people.some((c) => String(c.id) === String(found.id)) && (
+            <button onClick={() => { onAddFound(found); setTo(Number(found.id)); setQ(""); }} className="shrink-0 flex flex-col items-center w-16 rounded-xl p-2 border border-cyan-700 bg-cyan-950/30">
+              <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={{ background: accentGradient(accent, 135) }}>{(found.name || "?").trim().charAt(0).toUpperCase()}</span>
+              <span className="text-[10px] text-cyan-200 mt-1 truncate w-full text-center">{found.name}</span>
+            </button>
+          )}
+          {list.length === 0 && !found && <p className="text-xs text-slate-600 py-3">Никого не найдено — введи @username или номер</p>}
+        </div>
+
+        {!picked ? (
+          <React.Fragment>
+            <div className="flex items-center justify-between mt-4 mb-2">
+              <p className="text-xs text-slate-500 uppercase tracking-wide">Выбери подарок</p>
+              <button onClick={() => setPicked(GIFTS[Math.floor(Math.random() * GIFTS.length)])} className="text-xs text-cyan-400">🎲 Случайный</button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              {GIFTS.map((g) => (
+                <button key={g.id} onClick={() => setPicked(g)} className="flex flex-col items-stretch rounded-2xl bg-slate-800/50 p-1.5 text-center hover:scale-[1.03] active:scale-95 transition-transform">
+                  <GiftArt gift={g} size="sm" preview />
+                  <span className="text-white text-[11px] font-medium truncate mt-1.5">{g.name}</span>
+                  <span className="text-amber-300 text-xs font-semibold">⭐ {g.price}</span>
+                </button>
+              ))}
+            </div>
+          </React.Fragment>
+        ) : (
+          <div className="mt-4">
+            <button onClick={() => setPicked(null)} className="text-xs text-slate-400 mb-2">‹ Другой подарок</button>
+            <div className="w-44 mx-auto mb-3"><GiftArt gift={picked} size="lg" preview /></div>
+            <p className="text-center text-sm text-white mb-1">«{picked.name}» → {target ? (target.saved ? "себе" : target.name) : "—"}</p>
+            <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={100} placeholder="Добавить подпись (необязательно)" className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none mb-2 mt-2" />
+            <div className="flex items-center justify-between px-1 py-2">
+              <span className="text-sm text-slate-300">Скрыть моё имя</span>
+              <Switch checked={anon} onChange={() => setAnon(!anon)} accent={accent} />
+            </div>
+            <button onClick={send} disabled={!target || starsBalance < picked.price} className="w-full mt-1 py-3 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>
+              {starsBalance < picked.price ? "Не хватает ⭐ (нужно " + picked.price + ")" : "Отправить за ⭐ " + picked.price}
+            </button>
+          </div>
+        )}
+
+        <p className="text-xs text-slate-500 uppercase tracking-wide mt-7 mb-2">Мои NFT-кубки Original</p>
+        {originals.length === 0 ? (
+          <p className="text-xs text-slate-600 leading-relaxed">Пока нет. Original можно получить через «Изготовление подарков» — потом улучшить до Gold, Silver или Bronze с фоном, узором и номером.</p>
+        ) : originals.map((e) => (
+          <div key={e.id} className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/50 p-2.5 mb-2">
+            <div className="w-16 shrink-0"><GiftArt gift={e.gift} size="sm" preview /></div>
+            <div className="flex-1 min-w-0"><p className="text-sm text-white">Кубок #{e.gift.num}</p><p className="text-[11px] text-slate-500">Не улучшен</p></div>
+            <button onClick={() => onUpgrade(e.id)} disabled={starsBalance < 25} className="px-3 py-2 rounded-xl text-xs font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>✨ Улучшить · ⭐ 25</button>
+          </div>
+        ))}
+        <p className="text-[11px] text-slate-600 mt-4">У тебя в профиле подарков: {mine.length}, из них NFT: {mine.filter((e) => e.gift && e.gift.crafted).length}</p>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- NFT upgrade: slot-style reveal (model -> backdrop -> pattern -> number) ---------- */
 function NftUpgradeOverlay({ result, accent, onClose }) {
   const [st, setSt] = useState({ stage: "model", model: "…", bd: GIFT_BACKDROPS[0], pat: null, num: "…", locked: {} });
@@ -1521,7 +1619,7 @@ function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accen
         {g.comment ? <p className="text-slate-300 text-xs mt-3 px-1 italic">«{g.comment}»</p> : null}
         {onUpgrade && (
           <button onClick={() => { onUpgrade(); onClose(); }} className="w-full mt-3 py-3 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2" style={{ background: accentGradient(accent, 90) }}>
-            <span>✨</span>Улучшить подарок
+            <span>✨</span>Улучшить подарок · ⭐ 25
           </button>
         )}
         {pinnable && (
@@ -3347,7 +3445,7 @@ function SettingsScreen({
   onOpenPrivacy, onOpenData, onOpenProfileDesign, onOpenPremium, onOpenDevices, onOpenPasscode, onOpenLanguage,
   onOpenChatFolders,
   badgesByChat, customBadges, onShowBadgeInfo,
-  isAdmin, onOpenAdmin, starsBalance, onOpenStarsStats, receivedGifts, onOpenCraft,
+  isAdmin, onOpenAdmin, starsBalance, onOpenStarsStats, receivedGifts, onOpenCraft, onOpenGifts,
   pinnedGiftIds, onTogglePin,
   gramBalance, walletDesign, onWalletDesign, walletEmojis, onWalletEmojis, onGramGrant, onChangeExtras, myName,
 }) {
@@ -3560,6 +3658,18 @@ function SettingsScreen({
           <span className="text-amber-300 font-semibold text-sm shrink-0">⭐ {starsBalance}</span>
         </button>
 
+        <button
+          onClick={onOpenGifts}
+          className="mx-4 mt-3 rounded-2xl border border-amber-900/50 px-4 py-3.5 flex items-center gap-3 text-left hover:brightness-110 transition-all"
+          style={{ background: "linear-gradient(90deg,#78350F33,#0f172a,#78350F1A)" }}
+        >
+          <span className="w-10 h-10 rounded-xl bg-amber-950 flex items-center justify-center shrink-0 text-lg">🎁</span>
+          <span className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-white">Подарки</p>
+            <p className="text-xs text-slate-500">Купи и отправь подарок кому угодно — или себе</p>
+          </span>
+          <span className="text-amber-300 text-sm shrink-0">›</span>
+        </button>
         <button
           onClick={onOpenCraft}
           className="mx-4 mt-3 rounded-2xl border border-violet-900/50 px-4 py-3.5 flex items-center gap-3 text-left hover:brightness-110 transition-all"
@@ -4410,7 +4520,7 @@ function craftTotalChance(list) {
   return Math.min(95, list.reduce((a, e) => a + craftChanceOf(e.gift), 0));
 }
 function craftBuildResult(inputs, sold) {
-  return mintTrophyNft(rollTrophyModel(), giftSoldTotal(NFT_TROPHY, sold) + 1, { fromName: "Изготовление", origin: "craft" });
+  return mintTrophyNft("original", giftSoldTotal(NFT_TROPHY, sold) + 1, { fromName: "Изготовление", origin: "craft" });
 }
 function craftCountLabel(n) {
   const m10 = n % 10, m100 = n % 100;
@@ -4634,7 +4744,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
                 {demo ? "В демо-режиме ваши подарки остаются у вас." : "В случае неудачи эти подарки пропадут."}
               </p>
               <div className="flex flex-wrap justify-center gap-3 mt-3 min-h-[44px]">
-                {(NFT_MODELS.length ? NFT_MODELS : NFT_VARIANTS).map((m) => (
+                {[NFT_VARIANTS[0]].map((m) => (
                   <div key={m.id} className="flex flex-col items-center">
                     <span className="w-7 h-7 rounded-full flex items-center justify-center text-sm" style={{ background: "radial-gradient(circle at 40% 35%," + m.color + "," + m.color + "55)", boxShadow: "0 0 8px " + m.color + "66" }}>🏆</span>
                     <span className="text-[10px] text-slate-300 mt-0.5">{m.permille ? m.permille / 10 : 100}%</span>
@@ -4724,7 +4834,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               </div>
               {sheet === "models" ? (
                 <div className="flex flex-col gap-1.5">
-                  {(NFT_MODELS.length ? NFT_MODELS : NFT_VARIANTS).map((m) => (
+                  {[NFT_VARIANTS[0]].map((m) => (
                     <div key={m.id} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 text-sm">
                       <span className="text-slate-100 flex items-center gap-2"><span>🏆</span><span style={{ color: m.color }}>{m.name}</span></span>
                       <span className="text-slate-400 text-xs">{m.permille ? m.permille / 10 : 100}%</span>
@@ -4734,7 +4844,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               ) : (
                 <div className="text-[13px] text-slate-300 leading-relaxed flex flex-col gap-2">
                   <p>Положите в слоты от 1 до 4 подарков. Каждый даёт свою долю шанса: чем реже и дороже подарок, тем она больше. Сумма показана в кольце на наковальне (максимум 95%).</p>
-                  <p>Результат — NFT «Кубок» одной из моделей: Gold (17%), Silver (33%) или Bronze (50%). Фон и узор выпадают случайно.</p>
+                  <p>Результат — NFT «Кубок» Original. Улучшить его до Gold (17%), Silver (33%) или Bronze (50%) с фоном, узором и номером можно за ⭐ 25 в разделе «Подарки» или в профиле.</p>
                   <p>При неудаче подарки из слотов пропадают. В демо-режиме ничего не списывается и не добавляется — можно спокойно пробовать.</p>
                 </div>
               )}
@@ -8860,6 +8970,8 @@ function App() {
   function handleUpgradeGift(entryId) {
     const entry = (receivedGifts.me || []).find((e) => e.id === entryId);
     if (!entry || !entry.gift || entry.gift.variant !== "original") return;
+    if (starsBalance < 25) { showToast("Недостаточно ⭐ Stars — улучшение стоит 25, у вас " + starsBalance); return; }
+    logStars("Улучшение подарка «Кубок»", -25);
     const old = entry.gift;
     const res = mintTrophyNft(rollTrophyModel(), old.num || 1, { fromName: old.fromName, origin: old.origin });
     res.comment = old.comment || ""; res.anonymous = !!old.anonymous; res.date = old.date || res.date;
@@ -8900,7 +9012,8 @@ function App() {
   }
 
   async function handleSendGift(gift, opts) {
-    if (!activeChatId) return;
+    const cid = (opts && opts.chatId) || activeChatId;
+    if (!cid) return;
     const total = giftSoldTotal(gift, giftSold);
     if (gift.supply && total >= gift.supply) {
       showToast("Этот подарок распродан");
@@ -8911,7 +9024,7 @@ function App() {
       return;
     }
     const inst = mintGiftInstance(gift, total + 1, { comment: opts && opts.comment, anonymous: opts && opts.anonymous, fromName: "Вы" });
-    const targetChat = chats.find((c) => c.id === activeChatId);
+    const targetChat = chats.find((c) => c.id === cid);
     let delivered = false;
     if (targetChat && targetChat.remoteId) {
       if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return; }
@@ -8923,9 +9036,9 @@ function App() {
     }
     setGiftSold((prev) => ({ ...prev, [gift.id]: (prev[gift.id] || 0) + 1 }));
     const newMsg = { id: Date.now(), mine: true, type: "gift", gift: inst, time: nowLabel(), status: targetChat && targetChat.remoteId ? (delivered ? "delivered" : "sent") : undefined };
-    setMessages((prev) => ({ ...prev, [activeChatId]: [...(prev[activeChatId] || []), newMsg] }));
-    addReceivedGift(activeChatId, inst);
-    logStars("Подарок «" + gift.name + "» — " + chatNameFor(activeChatId), -gift.price);
+    setMessages((prev) => ({ ...prev, [cid]: [...(prev[cid] || []), newMsg] }));
+    addReceivedGift(targetChat && targetChat.saved ? "me" : cid, inst);
+    logStars("Подарок «" + gift.name + "» — " + chatNameFor(cid), -gift.price);
     showToast(`Подарок "${gift.name}"${gift.supply ? " #" + inst.num : ""} отправлен!`);
     try { if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) setCelebrate(Date.now()); } catch (e) { setCelebrate(Date.now()); }
   }
@@ -9295,6 +9408,7 @@ function App() {
           onOpenStarsStats={() => setScreen("starsStats")}
           receivedGifts={receivedGifts}
           onOpenCraft={() => setCraftOpen(true)}
+          onOpenGifts={() => setScreen("gifts")}
           pinnedGiftIds={pinnedGiftIds}
           gramBalance={gramBalance} walletDesign={walletDesign} onWalletDesign={setWalletDesign} walletEmojis={walletEmojis} onWalletEmojis={setWalletEmojis}
           onGramGrant={(n) => { setGramBalance((b) => Math.max(0, Math.round((b + n) * 100) / 100)); showToast((n > 0 ? "+" : "") + n + " GRAM"); }}
@@ -9337,6 +9451,12 @@ function App() {
           badgesByChat={badgesByChat}
           customBadges={customBadges}
         />
+      )}
+
+      {screen === "gifts" && (
+        <GiftShopScreen accent={accent} chats={chats} starsBalance={starsBalance} receivedGifts={receivedGifts}
+          onSend={handleSendGift} onUpgrade={handleUpgradeGift} onBack={() => setScreen("settings")}
+          onFind={serverUrl && netSession ? handleGlobalSearch : null} onAddFound={(u) => applyRemoteUser(u, { create: true, preview: "Чат создан" })} />
       )}
 
       {screen === "premium" && (

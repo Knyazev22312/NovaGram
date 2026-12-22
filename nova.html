@@ -1303,7 +1303,7 @@ const GIFT_PERMS = [3, 3, 3, 2.5, 2.5, 2, 2, 1.5, 1.5, 1, 1, 0.8, 0.5, 0.3, 0.2,
 function isUltraRarePerm(p) { return typeof p === "number" && p < 0.3; }
 const GIFT_PATTERN_SPOTS = [[12,18],[50,8],[88,18],[6,50],[94,50],[14,82],[50,92],[86,82],[28,32],[72,32],[28,68],[72,68]];
 
-function giftAllowed(g) { return !!g && ALL_GIFT_DEFS.some((x) => x.id === g.id) && (!g.crafted || g.id === "trophy"); }
+function giftAllowed(g) { return !!g && ALL_GIFT_DEFS.some((x) => x.id === g.id) && (g.id === "trophy" ? !!g.crafted : !g.crafted); }
 function giftHash(str) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h; }
 function giftPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
@@ -1433,7 +1433,7 @@ function GiftArt({ gift, size, tag, preview, animate }) {
   );
 }
 
-const GiftActions = { upgrade: null };
+const GiftActions = { upgrade: null, isAdmin: false };
 
 /* ---------- Gift shop (Settings -> Подарки): buy a gift and send it to anyone, or to yourself ---------- */
 function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound, dailyInfo }) {
@@ -1595,7 +1595,42 @@ function NftUpgradeOverlay({ result, accent, onClose }) {
   );
 }
 
-function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accent, onUpgrade }) {
+function PinMark({ size }) {
+  const d = size === "lg" ? 22 : 18;
+  return (
+    <span className="absolute bottom-1 left-1 rounded-full flex items-center justify-center" title="Закреплён" style={{ width: d, height: d, background: "rgba(0,0,0,.5)", boxShadow: "0 0 0 1px rgba(255,255,255,.25)" }}>
+      <svg viewBox="0 0 24 24" width={d * 0.6} height={d * 0.6} fill="#fff" aria-hidden="true"><path d="M8 3h8l-1.2 6.2 3.2 3.3V14h-5v6.5l-1 1.5-1-1.5V14H6v-1.5l3.2-3.3z" /></svg>
+    </span>
+  );
+}
+
+/* Worn NFT: small animated model next to the nickname (before the badges) + its backdrop/pattern behind the profile header */
+function WornNft({ gift, px, animated }) {
+  const g = normalizeGift(gift);
+  if (!g || !g.crafted || !g.variant) return null;
+  return (
+    <span className="inline-flex items-center justify-center shrink-0" style={{ width: px, height: px }} title={g.name + " #" + (g.num || "")}>
+      <NftAnim variant={g.variant} animated={!!animated} style={{ width: px, height: px }}
+        fallback={<span className="leading-none" style={{ fontSize: px * 0.8 }}>{g.icon}</span>} />
+    </span>
+  );
+}
+function NftProfileBg({ gift }) {
+  const g = normalizeGift(gift);
+  if (!g || !g.crafted) return null;
+  const bd = g.backdrop || NFT_ORIGINAL_BD;
+  const pat = g.pattern && g.pattern.emoji;
+  return (
+    <div className="absolute inset-x-0 top-0 bottom-0 pointer-events-none overflow-hidden" style={{ zIndex: -1, WebkitMaskImage: "linear-gradient(to bottom, #000 72%, transparent)", maskImage: "linear-gradient(to bottom, #000 72%, transparent)" }}>
+      <div className="absolute inset-0" style={{ background: "radial-gradient(circle at 50% 28%, " + bd.c1 + " 0%, " + bd.c2 + " 100%)", opacity: 0.85 }} />
+      {pat && GIFT_PATTERN_SPOTS.map((sp, i) => (
+        <span key={i} className="absolute leading-none" style={{ left: sp[0] + "%", top: sp[1] + "%", fontSize: i < 8 ? 18 : 13, opacity: i < 8 ? 0.28 : 0.16, transform: "translate(-50%,-50%) rotate(" + ((i * 37) % 50 - 25) + "deg)" }}>{pat}</span>
+      ))}
+    </div>
+  );
+}
+
+function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accent, onUpgrade, wearable, isWorn, onToggleWear }) {
   const g = normalizeGift(gift);
   const tier = giftTier(g);
   const isNft = !!g.crafted;
@@ -1629,13 +1664,20 @@ function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accen
             <span>✨</span>Улучшить подарок · ⭐ 25
           </button>
         )}
+        {wearable && isNft && (
+          <button onClick={() => { onToggleWear && onToggleWear(); onClose(); }}
+            className={"w-full mt-3 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors " + (isWorn ? "bg-slate-800 text-slate-200 hover:bg-slate-700" : "text-white")}
+            style={isWorn ? undefined : { background: "linear-gradient(90deg,#f59e0b,#ec4899)" }}>
+            <span>👤</span>{isWorn ? "Снять с профиля" : "Носить в профиле"}
+          </button>
+        )}
         {pinnable && (
           <button
             onClick={onTogglePin}
             className={"w-full mt-3 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors overflow-hidden " + (isPinned ? "bg-slate-800 text-slate-200 hover:bg-slate-700" : "text-white hover:opacity-90")}
             style={isPinned ? undefined : { background: accentGradient(accent || { c1: "#06b6d4", c2: "#3b82f6", c3: "#8b5cf6" }, 90), backgroundClip: "padding-box" }}
           >
-            <span>📌</span>{isPinned ? "Открепить от профиля" : "Закрепить в профиле"}
+            <span>📌</span>{isPinned ? "Открепить" : "Закрепить в списке подарков"}
           </button>
         )}
       </div>
@@ -1643,18 +1685,18 @@ function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accen
   );
 }
 
-function GiftCardWithDetail({ gift, id, size, className, pinnable, isPinned, onTogglePin, accent }) {
+function GiftCardWithDetail({ gift, id, size, className, pinnable, isPinned, onTogglePin, accent, wearable, isWorn, onToggleWear }) {
   const [open, setOpen] = useState(false);
   return (
     <React.Fragment>
       <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(true); }} className={"relative block w-full text-left active:scale-[0.97] transition-transform " + (className || "")}>
         <GiftArt gift={gift} size={size} />
-        {isPinned && (
-          <span className="absolute bottom-1 left-1 text-[11px] leading-none" title="Закреплён в профиле">📌</span>
-        )}
+        {isPinned && <PinMark />}
+        {isWorn && <span className="absolute inset-0 rounded-2xl pointer-events-none" style={{ boxShadow: "inset 0 0 0 2px rgba(255,255,255,.85)" }} />}
       </button>
       {open && ReactDOM.createPortal(
-        <GiftDetailModal gift={gift} onClose={() => setOpen(false)} pinnable={pinnable} isPinned={isPinned} onTogglePin={() => { onTogglePin && onTogglePin(id); }} accent={accent}
+        <GiftDetailModal gift={gift} onClose={() => setOpen(false)} pinnable={pinnable && (GiftActions.isAdmin || !!(gift && gift.crafted))} isPinned={isPinned} onTogglePin={() => { onTogglePin && onTogglePin(id); }} accent={accent}
+          wearable={wearable && !!(gift && gift.crafted)} isWorn={isWorn} onToggleWear={() => { onToggleWear && onToggleWear(id); }}
           onUpgrade={pinnable && id && GiftActions.upgrade && gift && gift.crafted && gift.variant === "original" ? () => GiftActions.upgrade(id) : null} />,
         document.body
       )}
@@ -2434,12 +2476,17 @@ function DiceMessage({ m }) {
 }
 
 /* ---------- profile gift showcase: a scrollable grid of gifts a profile has received ---------- */
-function GiftShowcaseGrid({ gifts, pinnable, pinnedIds, onTogglePin, accent }) {
+function GiftShowcaseGrid({ gifts, pinnable, pinnedIds, onTogglePin, accent, wornId, onToggleWear }) {
+  const pins = pinnedIds || [];
+  const sorted = pins.length
+    ? [...pins.map((pid) => gifts.find((e) => e.id === pid)).filter(Boolean), ...gifts.filter((e) => !pins.includes(e.id))]
+    : gifts;
   return (
     <div className="grid grid-cols-3 gap-2.5">
-      {gifts.map((entry) => (
+      {sorted.map((entry) => (
         <GiftCardWithDetail
           key={entry.id} id={entry.id} gift={entry.gift} size="sm"
+          wearable={pinnable} isWorn={!!wornId && wornId === entry.id} onToggleWear={onToggleWear}
           pinnable={pinnable}
           isPinned={!!(pinnedIds && pinnedIds.includes(entry.id))}
           onTogglePin={onTogglePin}
@@ -2493,7 +2540,7 @@ function VerifiedBadge({ size = 16 }) {
   return <SealBadge color={VERIFIED_BLUE} IconComp={IconCheck} size={size} iconStrokeWidth={3.4} />;
 }
 
-function ContactBadges({ chatId, name, badgesByChat, customBadges, accent, size, onShowInfo }) {
+function ContactBadges({ chatId, name, badgesByChat, customBadges, accent, size, onShowInfo, worn }) {
   const info = badgesByChat[chatId];
   const px = size === "sm" ? 14 : size === "lg" ? 22 : 16;
   const items = [];
@@ -2560,8 +2607,9 @@ function ContactBadges({ chatId, name, badgesByChat, customBadges, accent, size,
         </span>
       )}
       {name !== undefined && <span className="truncate">{name}</span>}
-      {rightItems.length > 0 && (
+      {(rightItems.length > 0 || (worn && worn.crafted)) && (
         <span className="inline-flex items-center gap-1 shrink-0">
+          {worn && worn.crafted && <WornNft gift={worn} px={size === "sm" ? 18 : size === "lg" ? 28 : 20} animated={size === "lg"} />}
           {rightItems.map((i) => <React.Fragment key={i.key}>{i.node}</React.Fragment>)}
         </span>
       )}
@@ -3170,7 +3218,7 @@ function ChatsScreen({ chats, query, setQuery, onOpenSettings, onOpenChat, badge
               {chat.deleted ? (
                 <span className="truncate text-slate-400 italic">{chatDisplayName(chat, t)}</span>
               ) : (
-                <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="sm" onShowInfo={onShowBadgeInfo} />
+                <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="sm" onShowInfo={onShowBadgeInfo} worn={chat.worn} />
               )}
             </span>
             <span className="text-slate-500 text-xs shrink-0 flex items-center gap-1.5">
@@ -3453,7 +3501,7 @@ function SettingsScreen({
   onOpenChatFolders,
   badgesByChat, customBadges, onShowBadgeInfo,
   isAdmin, onOpenAdmin, starsBalance, onOpenStarsStats, receivedGifts, onOpenCraft, onOpenGifts,
-  pinnedGiftIds, onTogglePin,
+  pinnedGiftIds, onTogglePin, wornGift, wornNftId, onToggleWear,
   gramBalance, walletDesign, onWalletDesign, walletEmojis, onWalletEmojis, onGramGrant, onChangeExtras, myName,
 }) {
   const t = useT();
@@ -3461,7 +3509,6 @@ function SettingsScreen({
   const [extraCard, setExtraCard] = useState(null);
   const [cardOpen, setCardOpen] = useState(false);
   const myGifts = (receivedGifts && receivedGifts.me) || [];
-  const pinnedMyGifts = (pinnedGiftIds || []).map((id) => myGifts.find((e) => e.id === id)).filter(Boolean);
   function copyValue(value) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(value).then(() => notify(t("settings.copied", "Скопировано"))).catch(() => notify(t("settings.copied", "Скопировано") + ": " + value));
@@ -3506,7 +3553,8 @@ function SettingsScreen({
           </button>
         </div>
 
-        <div className="relative flex flex-col items-center pt-2 pb-6 px-4">
+        <div className="relative isolate flex flex-col items-center pt-2 pb-6 px-4">
+          {wornGift && <NftProfileBg gift={wornGift} />}
           <button onClick={onTriggerPhoto} className="relative">
             <AvatarFrame frameId={profile.frameId} accent={accent} size={96}>
               {profile.avatarImage ? (
@@ -3528,23 +3576,9 @@ function SettingsScreen({
             <ContactBadges
               chatId="me"
               name={<span style={nameStyleFor(profile.nameStyleId, accent)}>{profile.name}</span>}
-              badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="lg" onShowInfo={onShowBadgeInfo}
+              badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="lg" onShowInfo={onShowBadgeInfo} worn={wornGift}
             />
           </p>
-          {pinnedMyGifts.length > 0 && (
-            <div className="flex items-center justify-center gap-1.5 mt-2">
-              {pinnedMyGifts.map((entry) => (
-                <button
-                  key={entry.id}
-                  onClick={() => setProfileTab("gifts")}
-                  title={entry.gift.name}
-                  className="w-7 h-7 rounded-full overflow-hidden ring-1 ring-white/15 hover:scale-110 active:scale-95 transition-transform shrink-0"
-                >
-                  <GiftArt gift={entry.gift} size="xs" />
-                </button>
-              ))}
-            </div>
-          )}
           <p className="text-slate-400 text-sm mt-0.5">{phoneLabel}</p>
           {profile.username && (
             <p className="text-sm mt-0.5 font-medium user-grad">@{profile.username}</p>
@@ -3596,8 +3630,8 @@ function SettingsScreen({
 
         {myGifts.length > 0 && profileTab === "gifts" ? (
           <div className="px-4 mt-4">
-            <p className="text-slate-500 text-xs mb-2 px-1">📌 {t("profile.pinHint", "Закрепи до 3 подарков — они появятся рядом с твоим именем")}</p>
-            <GiftShowcaseGrid gifts={myGifts} pinnable pinnedIds={pinnedGiftIds} onTogglePin={onTogglePin} accent={accent} />
+            <p className="text-slate-500 text-xs mb-2 px-1">{isAdmin ? "Закрепляй до 6 подарков — они будут в начале списка. NFT можно ещё носить рядом с ником." : "Закрепляй до 6 NFT — они будут в начале списка. NFT можно ещё носить рядом с ником."}</p>
+            <GiftShowcaseGrid gifts={myGifts} pinnable pinnedIds={pinnedGiftIds} onTogglePin={onTogglePin} accent={accent} wornId={wornNftId} onToggleWear={onToggleWear} />
           </div>
         ) : (
         <React.Fragment>
@@ -6010,7 +6044,8 @@ function ContactProfileScreen({
       </div>
 
       <div className="flex-1 overflow-y-auto pb-8">
-        <div className="flex flex-col items-center pt-8 pb-5 px-4 text-center">
+        <div className="relative isolate flex flex-col items-center pt-8 pb-5 px-4 text-center">
+          {chat.worn && !chat.deleted && <NftProfileBg gift={chat.worn} />}
           <div className="relative w-24 h-24 mb-3">
             {chat.deleted ? (
               <div className="w-24 h-24 rounded-full flex items-center justify-center bg-slate-700">
@@ -6035,7 +6070,7 @@ function ContactProfileScreen({
           ) : (
             <React.Fragment>
               <p className="text-white text-lg font-semibold flex items-center justify-center flex-wrap gap-0.5 px-4">
-                <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="lg" onShowInfo={onShowBadgeInfo} />
+                <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="lg" onShowInfo={onShowBadgeInfo} worn={chat.worn} />
               </p>
               <p className={"text-sm mt-0.5 " + (isFrozen ? "text-sky-400" : chat.blocked ? "text-rose-400" : "text-slate-400")}>
                 {statusText}
@@ -6591,7 +6626,7 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
                   {chat.deleted ? (
                     <span className="truncate text-slate-400 italic">{chatDisplayName(chat, t)}</span>
                   ) : (
-                    <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="sm" onShowInfo={onShowBadgeInfo} />
+                    <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="sm" onShowInfo={onShowBadgeInfo} worn={chat.worn} />
                   )}
                 </p>
                 {!chat.deleted && (
@@ -8222,6 +8257,12 @@ function App() {
   });
   const [giftSold, setGiftSold] = useState(saved.giftSold || {});
   const [pinnedGiftIds, setPinnedGiftIds] = useState(saved.pinnedGiftIds || []);
+  const [wornNftId, setWornNftId] = useState(saved.wornNftId || null);
+  const wornGift = (() => {
+    const e = wornNftId && ((receivedGifts && receivedGifts.me) || []).find((x) => x.id === wornNftId);
+    return e && e.gift && e.gift.crafted && e.gift.variant ? e.gift : null;
+  })();
+  const wornRaw = wornGift ? JSON.stringify(wornGift) : "";
   // Admin is OFF for everybody until the secret command is sent to NovaGram Bot. adminV2 flag resets old saves.
   const [isAdmin, setIsAdmin] = useState(!!(saved.adminV2 && saved.isAdmin));
   const [serverUrl, setServerUrl] = useState(getStoredServerUrl());
@@ -8277,7 +8318,7 @@ function App() {
     phone, countryCode, accentIdx, powerSaving, fontId,
     chats, folderOrder, hiddenFolders, messages, profile, notifications, privacy, dataStorage,
     badgesByChat, customBadges, starsBalance, starsHistory, receivedGifts, lastBonusDate,
-    passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds,
+    passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, wornNftId,
     isAdmin, adminV2: true, net: netSession, gramBalance, walletDesign, walletEmojis,
   });
   const saveRef = React.useRef(null);
@@ -8296,7 +8337,7 @@ function App() {
   saveRef.current = writeSave;
   useEffect(() => { writeSave(); }, [screen, phone, countryCode, accentIdx, powerSaving, fontId, chats, folderOrder, hiddenFolders, messages,
       profile, notifications, privacy, dataStorage, badgesByChat, customBadges, starsBalance, starsHistory,
-      receivedGifts, lastBonusDate, passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, isAdmin, netSession, gramBalance, walletDesign, walletEmojis]);
+      receivedGifts, lastBonusDate, passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, wornNftId, isAdmin, netSession, gramBalance, walletDesign, walletEmojis]);
   // Flush right when the tab is hidden/closed so nothing is lost even if the last change was a split second ago.
   useEffect(() => {
     const flush = () => { if (saveRef.current) saveRef.current(); };
@@ -8383,7 +8424,7 @@ function App() {
   function remoteFields(u) {
     const f = {
       name: u.name, username: u.username, bio: u.marks && u.marks.label === "fake" ? FAKE_BIO : (u.bio || ""),
-      badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null,
+      badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, worn: u.worn || null,
       created: u.created || 0, avatarV: u.avatarV || 0, seenUpd: u.upd || {},
     };
     if (u.avatar !== undefined) f.avatar = u.avatar || "";
@@ -8659,7 +8700,7 @@ function App() {
   useEffect(() => {
     if (!serverUrl || !netSession) return;
     const tm = setTimeout(() => {
-      const payload = { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio, badge: serializeFirstBadge(badgesByChat.me, customBadges, accent), extras: profile.extraUsernames || [], card: { design: walletDesign, emojis: walletEmojis, gram: gramBalance } };
+      const payload = { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio, badge: serializeFirstBadge(badgesByChat.me, customBadges, accent), extras: profile.extraUsernames || [], card: { design: walletDesign, emojis: walletEmojis, gram: gramBalance }, worn: wornRaw };
       if (avatarThumb !== null) payload.avatar = avatarThumb;
       const ok = getOwnerKey(); if (ok) payload.ownerKey = ok;
       netApi(serverUrl, "/api/profile", payload).then((r) => {
@@ -8668,7 +8709,7 @@ function App() {
       }).catch(() => {});
     }, 900);
     return () => clearTimeout(tm);
-  }, [profile.name, profile.username, profile.bio, profile.extraUsernames, badgesByChat.me, customBadges, walletDesign, walletEmojis, gramBalance, avatarThumb, ownerKeySaved, serverUrl, netSession && netSession.token]);
+  }, [profile.name, profile.username, profile.bio, profile.extraUsernames, badgesByChat.me, customBadges, walletDesign, walletEmojis, gramBalance, wornRaw, avatarThumb, ownerKeySaved, serverUrl, netSession && netSession.token]);
 
   /* ---- owner tools: real users directory, marks, bans, global search ---- */
   async function loadNetUsers() {
@@ -9022,15 +9063,27 @@ function App() {
   GiftActions.upgrade = handleUpgradeGift;
 
   function handleTogglePin(id) {
-    setPinnedGiftIds((prev) => {
-      if (prev.includes(id)) return prev.filter((x) => x !== id);
-      if (prev.length >= 3) {
-        showToast("Можно закрепить не больше 3 подарков");
-        return prev;
-      }
-      return [...prev, id];
-    });
+    const entry = ((receivedGifts && receivedGifts.me) || []).find((e) => e.id === id);
+    if (!entry) return;
+    if (pinnedGiftIds.includes(id)) { setPinnedGiftIds((prev) => prev.filter((x) => x !== id)); return; }
+    if (!isAdmin && !(entry.gift && entry.gift.crafted)) { showToast("Закреплять можно только NFT"); return; }
+    if (pinnedGiftIds.length >= 6) { showToast("Можно закрепить не больше 6 подарков"); return; }
+    setPinnedGiftIds((prev) => [...prev, id]);
   }
+  function handleToggleWear(id) {
+    const entry = ((receivedGifts && receivedGifts.me) || []).find((e) => e.id === id);
+    if (!entry || !(entry.gift && entry.gift.crafted)) { showToast("Носить можно только NFT"); return; }
+    if (wornNftId === id) { setWornNftId(null); showToast("NFT снят с профиля"); }
+    else { setWornNftId(id); showToast("NFT теперь рядом с ником"); }
+  }
+  GiftActions.isAdmin = !!isAdmin;
+  // drop pins / worn NFT that no longer exist or aren't allowed for this user
+  useEffect(() => {
+    const list = (receivedGifts && receivedGifts.me) || [];
+    const ok = pinnedGiftIds.filter((id, i) => { const e = list.find((x) => x.id === id); return e && (isAdmin || (e.gift && e.gift.crafted)) && pinnedGiftIds.indexOf(id) === i; }).slice(0, 6);
+    if (ok.length !== pinnedGiftIds.length) setPinnedGiftIds(ok);
+    if (wornNftId && !wornGift) setWornNftId(null);
+  }, [receivedGifts, isAdmin, pinnedGiftIds, wornNftId, wornGift]);
 
   function handleCraftCommit({ consumed, success, gift, demo }) {
     if (demo) return;
@@ -9457,6 +9510,7 @@ function App() {
           onGramGrant={(n) => { setGramBalance((b) => Math.max(0, Math.round((b + n) * 100) / 100)); showToast((n > 0 ? "+" : "") + n + " GRAM"); }}
           onChangeExtras={(list) => setProfile((pr) => ({ ...pr, extraUsernames: list }))}
           onTogglePin={handleTogglePin}
+          wornGift={wornGift} wornNftId={wornNftId} onToggleWear={handleToggleWear}
         />
       )}
 

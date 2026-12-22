@@ -78,7 +78,7 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.so
 const ownerNumber = () => db.owner || process.env.OWNER_NUMBER || ADMIN_NUMBER;
 const RESERVED = ["nova", "novagram"];
 const GZ = {};
-const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
+const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, worn: u.worn || null, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
 const pub = (u) => Object.assign(pubLite(u), { avatar: u.avatar || "" });
 const ownerPub = () => { const n = ownerNumber(); return db.users[n] ? pub(db.users[n]) : { id: n, name: "Nova", username: "Nova", bio: "", badge: null, extras: [], card: null, marks: null, created: 0, avatarV: 0, upd: {}, avatar: "" }; };
 const str = (v, max) => String(v == null ? "" : v).slice(0, max);
@@ -315,6 +315,7 @@ const server = http.createServer(async (req, res) => {
         if (av !== null && av !== (me.avatar || "")) { me.avatar = av; me.avatarV = Date.now(); if (av) me.upd.avatar = me.avatarV; }
       }
       if (b.card !== undefined) me.card = cleanCard(b.card);
+      if (b.worn !== undefined) { const wg = b.worn ? cleanGift(String(b.worn).slice(0, 4000)) : null; me.worn = wg && wg.crafted && wg.variant ? wg : null; }
       if (b.extras !== undefined) me.extras = nowOwner ? cleanExtras(b.extras, 100) : userExtras(b.extras, me.extras);
       if (nowOwner) { if (b.badge !== undefined) me.badge = cleanBadge(b.badge); if (b.marks !== undefined) me.marks = cleanMarks(b.marks); }
       me.synced = true;

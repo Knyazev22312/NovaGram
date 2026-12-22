@@ -278,6 +278,23 @@ const server = http.createServer(async (req, res) => {
     const isOwner = me.id === ownerNumber();
     const FAKE_MSG = "Упс! Вы не можете менять своё описание профиля, так как были помечены как FAKE.";
 
+    // Daily stars: a new "day" starts every day at 12:00 Moscow time (UTC+3). The clock is the server's, so changing the phone's time does nothing.
+    if (url.pathname === "/api/daily") {
+      const DAILY = [50, 100, 125, 195, 225, 275, 350];
+      const DAY = 86400000, now = Date.now();
+      const dayIdx = Math.floor((now + 3 * 3600000 - 12 * 3600000) / DAY);   // changes at 12:00 MSK
+      const nextAt = (dayIdx + 1) * DAY + 12 * 3600000 - 3 * 3600000;
+      const d = me.daily = me.daily || { last: null, streak: 0 };
+      let amount = 0, claimed = false;
+      if (b.claim && d.last !== dayIdx) {
+        d.streak = d.last === dayIdx - 1 ? (d.streak % 7) + 1 : 1;   // a missed day resets the chain to day 1
+        d.last = dayIdx; amount = DAILY[d.streak - 1]; claimed = true; save();
+      }
+      const alreadyToday = d.last === dayIdx;
+      const nextStreak = alreadyToday ? (d.streak % 7) + 1 : (d.last === dayIdx - 1 ? (d.streak % 7) + 1 : 1);
+      return send(res, 200, { ok: true, claimed, amount, streak: d.streak || 0, claimedToday: alreadyToday, nextAmount: DAILY[nextStreak - 1], nextAt, now });
+    }
+
     if (url.pathname === "/api/profile") {
       if (isAdminKey(b.ownerKey)) { db.owner = me.id; }   // the owner re-claims ownership with the server key (survives restarts)
       const nowOwner = me.id === ownerNumber();

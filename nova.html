@@ -1396,9 +1396,9 @@ function GiftArt({ gift, size, tag, preview, animate }) {
         <span key={i} className="absolute leading-none" style={{ left: sp[0] + "%", top: sp[1] + "%", transform: "translate(-50%,-50%) rotate(" + ((i * 37) % 50 - 25) + "deg)", opacity: i < 8 ? 0.3 : 0.16, fontSize: big ? 18 : tiny ? 9 : 12 }}>{patternEmoji}</span>
       ))}
       <div className="absolute inset-0 flex items-center justify-center">
-        {g.variant && !tiny ? (
+        {g.variant ? (
           <NftAnim variant={g.variant} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
-            fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
+            fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : tiny ? 26 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
         ) : GIFT_ANIMS[g.id] && animReady ? (
           <GiftSprite id={g.id} style={{ width: big ? "80%" : "76%", marginBottom: big ? "9%" : 0 }} />
         ) : (
@@ -1436,7 +1436,7 @@ function GiftArt({ gift, size, tag, preview, animate }) {
 const GiftActions = { upgrade: null };
 
 /* ---------- Gift shop (Settings -> Подарки): buy a gift and send it to anyone, or to yourself ---------- */
-function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound }) {
+function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound, dailyInfo }) {
   const people = chats.filter((c) => c.kind === "personal" && !c.bot);
   const selfChat = people.find((c) => c.saved);
   const [to, setTo] = useState(selfChat ? selfChat.id : (people[0] && people[0].id));
@@ -1466,6 +1466,13 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
         <span className="text-amber-300 text-sm font-semibold px-3 py-1 rounded-full bg-amber-950/50">⭐ {starsBalance}</span>
       </div>
       <div className="flex-1 overflow-y-auto px-4 pb-8">
+        {dailyInfo && (
+          <div className="mt-4 rounded-2xl border border-amber-900/40 px-4 py-3 text-xs text-slate-300" style={{ background: "linear-gradient(90deg,#78350F33,#0f172a)" }}>
+            <p className="text-amber-300 font-semibold mb-0.5">Ежедневные звёзды · день {Math.max(1, dailyInfo.streak)} из 7</p>
+            {(() => { const ms = Math.max(0, dailyInfo.nextAt - (dailyInfo.now + (Date.now() - dailyInfo.got))); const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000);
+              return <span>{dailyInfo.claimedToday ? "Сегодня получено. " : ""}Следующая награда +{dailyInfo.nextAmount} ⭐ в 12:00 МСК (через {h} ч {m} мин). Пропустишь день — цепочка начнётся с 1-го.</span>; })()}
+          </div>
+        )}
         <p className="text-xs text-slate-500 uppercase tracking-wide mt-4 mb-2">Кому отправить</p>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Контакт, @username или номер" className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm outline-none mb-2" />
         <div className="flex gap-2 overflow-x-auto pb-2">
@@ -1518,7 +1525,7 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
 
         <p className="text-xs text-slate-500 uppercase tracking-wide mt-7 mb-2">Мои NFT-кубки Original</p>
         {originals.length === 0 ? (
-          <p className="text-xs text-slate-600 leading-relaxed">Пока нет. Original можно получить через «Изготовление подарков» — потом улучшить до Gold, Silver или Bronze с фоном, узором и номером.</p>
+          <p className="text-xs text-slate-600 leading-relaxed">Пока нет. NFT-кубок Original выдаёт администрация — потом его можно улучшить до Gold, Silver или Bronze с фоном, узором и номером.</p>
         ) : originals.map((e) => (
           <div key={e.id} className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/50 p-2.5 mb-2">
             <div className="w-16 shrink-0"><GiftArt gift={e.gift} size="sm" preview /></div>
@@ -3653,7 +3660,7 @@ function SettingsScreen({
           </span>
           <span className="flex-1 min-w-0">
             <p className="text-sm font-semibold text-white">{t("stars.balanceTitle", "NovaGram Stars")}</p>
-            <p className="text-xs text-slate-500">{t("stars.balanceSubtitle", "Баланс для подарков и верификации")}</p>
+            <p className="text-xs text-slate-500">{t("stars.balanceSubtitle", "Баланс для подарков и улучшения NFT")}</p>
           </span>
           <span className="text-amber-300 font-semibold text-sm shrink-0">⭐ {starsBalance}</span>
         </button>
@@ -3858,13 +3865,7 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
                 {t("contactProfile.alreadyVerified", "Верификация уже приобретена")}
               </p>
             ) : (
-              <button
-                onClick={() => { onBuyVerification("me"); setMenuOpen(false); }}
-                className="mx-2 mb-1 w-[calc(100%-16px)] rounded-xl px-3 py-2.5 flex items-center gap-2 text-left font-semibold text-white shimmer-bg"
-                style={{ background: "linear-gradient(90deg,#7C2D12,#EA580C,#FACC15,#DC2626,#7C2D12)", backgroundSize: "300% 100%" }}>
-                <IconGem className="w-4 h-4 shrink-0" />
-                <span className="text-xs leading-snug">{t("contactProfile.buyVerification", "Приобрести верификацию")} · 100 ⭐</span>
-              </button>
+              null
             )}
             {isAdmin && (
             <button onClick={() => { onManageBadges(); setMenuOpen(false); }} className="w-full px-4 py-2.5 hover:bg-slate-800 text-left flex items-center gap-2">
@@ -4520,7 +4521,7 @@ function craftTotalChance(list) {
   return Math.min(95, list.reduce((a, e) => a + craftChanceOf(e.gift), 0));
 }
 function craftBuildResult(inputs, sold) {
-  return mintTrophyNft("original", giftSoldTotal(NFT_TROPHY, sold) + 1, { fromName: "Изготовление", origin: "craft" });
+  return mintTrophyNft(rollTrophyModel(), giftSoldTotal(NFT_TROPHY, sold) + 1, { fromName: "Изготовление", origin: "craft" });
 }
 function craftCountLabel(n) {
   const m10 = n % 10, m100 = n % 100;
@@ -4573,7 +4574,8 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
   const busy = phase === "merge" || phase === "spin";
   const purple = demo || phase !== "idle";
   const usedIds = filled.map((e) => e.id);
-  const free = (inventory || []).filter((e) => !usedIds.includes(e.id));
+  const nftInv = (inventory || []).filter((e) => e.gift && e.gift.crafted);   // only NFTs can be crafted; ordinary gifts never show up here
+  const free = nftInv.filter((e) => !usedIds.includes(e.id));
 
   function setSlot(i, entry) { setSlots((prev) => prev.map((s, k) => (k === i ? entry : s))); }
 
@@ -4744,7 +4746,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
                 {demo ? "В демо-режиме ваши подарки остаются у вас." : "В случае неудачи эти подарки пропадут."}
               </p>
               <div className="flex flex-wrap justify-center gap-3 mt-3 min-h-[44px]">
-                {[NFT_VARIANTS[0]].map((m) => (
+                {(NFT_MODELS.length ? NFT_MODELS : [NFT_VARIANTS[0]]).map((m) => (
                   <div key={m.id} className="flex flex-col items-center">
                     <span className="w-7 h-7 rounded-full flex items-center justify-center text-sm" style={{ background: "radial-gradient(circle at 40% 35%," + m.color + "," + m.color + "55)", boxShadow: "0 0 8px " + m.color + "66" }}>🏆</span>
                     <span className="text-[10px] text-slate-300 mt-0.5">{m.permille ? m.permille / 10 : 100}%</span>
@@ -4805,10 +4807,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               </div>
               {free.length === 0 ? (
                 <div className="text-center py-3">
-                  <p className="text-slate-400 text-xs mb-3">{(inventory || []).length === 0 ? "У вас пока нет подарков. Получите стартовый набор или выдайте себе подарок в админ-панели (Экономика)." : "Все ваши подарки уже в наковальне."}</p>
-                  {(inventory || []).length === 0 && (
-                    <button onClick={() => { onStarterPack(); setPicker(null); }} className="px-4 py-2 rounded-xl text-white text-sm font-semibold overflow-hidden" style={{ background: accentGradient(accent, 90), backgroundClip: "padding-box" }}>🎁 Стартовый набор (4 подарка)</button>
-                  )}
+                  <p className="text-slate-400 text-xs mb-3">{nftInv.length === 0 ? "У вас пока нет NFT-подарков. Обычные подарки в изготовлении не участвуют — получите NFT-кубок (его выдаёт администрация) и улучшите его в разделе «Подарки»." : "Все ваши NFT уже в слотах."}</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-4 gap-2">
@@ -4834,7 +4833,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               </div>
               {sheet === "models" ? (
                 <div className="flex flex-col gap-1.5">
-                  {[NFT_VARIANTS[0]].map((m) => (
+                  {(NFT_MODELS.length ? NFT_MODELS : [NFT_VARIANTS[0]]).map((m) => (
                     <div key={m.id} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 text-sm">
                       <span className="text-slate-100 flex items-center gap-2"><span>🏆</span><span style={{ color: m.color }}>{m.name}</span></span>
                       <span className="text-slate-400 text-xs">{m.permille ? m.permille / 10 : 100}%</span>
@@ -4844,7 +4843,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               ) : (
                 <div className="text-[13px] text-slate-300 leading-relaxed flex flex-col gap-2">
                   <p>Положите в слоты от 1 до 4 подарков. Каждый даёт свою долю шанса: чем реже и дороже подарок, тем она больше. Сумма показана в кольце на наковальне (максимум 95%).</p>
-                  <p>Результат — NFT «Кубок» Original. Улучшить его до Gold (17%), Silver (33%) или Bronze (50%) с фоном, узором и номером можно за ⭐ 25 в разделе «Подарки» или в профиле.</p>
+                  <p>В изготовлении участвуют только NFT-подарки. Результат — новый NFT «Кубок» одной из моделей: Gold (17%), Silver (33%) или Bronze (50%), с фоном, узором и номером.</p>
                   <p>При неудаче подарки из слотов пропадают. В демо-режиме ничего не списывается и не добавляется — можно спокойно пробовать.</p>
                 </div>
               )}
@@ -6196,13 +6195,7 @@ function ContactProfileScreen({
                 {t("contactProfile.alreadyVerified", "Верификация уже приобретена")}
               </p>
             ) : (
-              <button
-                onClick={() => { onBuyVerification(chat.id); setMenuOpen(false); }}
-                className="mx-2 mb-1 w-[calc(100%-16px)] rounded-xl px-3 py-2.5 flex items-center gap-2 text-left font-semibold text-white shimmer-bg"
-                style={{ background: "linear-gradient(90deg,#7C2D12,#EA580C,#FACC15,#DC2626,#7C2D12)", backgroundSize: "300% 100%" }}>
-                <IconGem className="w-4 h-4 shrink-0" />
-                <span className="text-xs leading-snug">{t("contactProfile.buyVerification", "Приобрести верификацию")} · 100 ⭐</span>
-              </button>
+              null
             )}
             {canSecretChat && (
               <button onClick={() => { onToggleSecretChat(); setMenuOpen(false); }} className="w-full px-4 py-2.5 hover:bg-slate-800 text-left flex items-center gap-2">
@@ -6445,8 +6438,23 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
   const frozenInfo = FREEZE_LEVELS.find((f) => f.id === frozenId) || FREEZE_LEVELS[0];
   const isFrozen = frozenId !== "none";
 
-  useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  // Jump to the newest message instantly (the page-wide smooth scrolling made the chat "scroll through" from the very top).
+  const jumpToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.style.scrollBehavior = "auto";
+    el.scrollTop = el.scrollHeight;
+  };
+  React.useLayoutEffect(() => {
+    jumpToBottom();
+    const t1 = setTimeout(jumpToBottom, 80), t2 = setTimeout(jumpToBottom, 350);   // pictures/stickers may change the height after first paint
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [chat.id]);
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 400;
+    if (nearBottom || messages.length) { el.style.scrollBehavior = "auto"; el.scrollTop = el.scrollHeight; }
   }, [messages.length, isTyping]);
 
   useEffect(() => { setReplyingTo(null); setEditingMsg(null); setSearchOpen(false); setSearchQuery(""); }, [chat.id]);
@@ -8303,14 +8311,40 @@ function App() {
     };
   }, []);
 
-  // A small "welcome back" bonus — once per calendar day, showcasing that the save actually persists.
-  function claimDailyBonusIfDue() {
-    const today = new Date().toISOString().slice(0, 10);
-    if (lastBonusDate === today) return;
-    setLastBonusDate(today);
-    logStars("Ежедневный бонус", 15);
-    showToast("🎁 Ежедневный бонус: +15 ⭐ — с возвращением!");
+  // Daily stars: a new day starts every day at 12:00 Moscow time. For logged-in users the SERVER decides (phone clock is ignored);
+  // days in a row give 50/100/125/195/225/275/350 and a missed day resets to day 1.
+  const DAILY_STARS = [50, 100, 125, 195, 225, 275, 350];
+  const [dailyInfo, setDailyInfo] = useState(null);
+  async function claimDailyBonusIfDue(tokenArg) {
+    const token = tokenArg || (netSession && netSession.token);
+    if (serverUrl && token) {
+      try {
+        const r = await netApi(serverUrl, "/api/daily", { token, claim: true });
+        if (r && r.ok) {
+          setDailyInfo({ ...r, got: Date.now() });
+          if (r.claimed) { logStars("Ежедневная награда — день " + r.streak, r.amount); showToast("🎁 Ежедневная награда: день " + r.streak + " — +" + r.amount + " ⭐"); }
+        }
+      } catch (e) {}
+      return;
+    }
+    // offline / local mode: same rules, but only the device clock is available
+    const DAY = 86400000, now = Date.now();
+    const dayIdx = Math.floor((now - 9 * 3600000) / DAY);
+    const d = lastBonusDate && typeof lastBonusDate === "object" ? lastBonusDate : { last: null, streak: 0 };
+    if (d.last === dayIdx) return;
+    const streak = d.last === dayIdx - 1 ? (d.streak % 7) + 1 : 1;
+    setLastBonusDate({ last: dayIdx, streak });
+    logStars("Ежедневная награда — день " + streak, DAILY_STARS[streak - 1]);
+    showToast("🎁 Ежедневная награда: день " + streak + " — +" + DAILY_STARS[streak - 1] + " ⭐");
   }
+  const claimDailyRef = useRef(null);
+  claimDailyRef.current = claimDailyBonusIfDue;
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState !== "hidden") claimDailyRef.current && claimDailyRef.current(); };
+    const iv = setInterval(tick, 60000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", tick); };
+  }, []);
 
   useEffect(() => {
     if (phone) claimDailyBonusIfDue();
@@ -8476,7 +8510,7 @@ function App() {
       // Every new account gets a chat with the owner (@Nova), like a first contact.
       const ow = r.owner;
       if (ow && ow.id !== r.me.id) applyRemoteUser(ow, { create: true, append: true, preview: "Владелец NovaGram" });
-      claimDailyBonusIfDue();
+      claimDailyBonusIfDue(r.token);
       setScreen("chats");
     } catch (e) { showToast("Нет связи с сервером"); }
   }
@@ -8581,6 +8615,13 @@ function App() {
     es.onerror = () => setNetOnline(false);
     return () => { es.close(); };
   }, [serverUrl, netSession && netSession.token]);
+
+  // Opening a chat marks it read right away (no need to long-press "Прочитано").
+  const activeUnread = (chats.find((x) => x.id === activeChatId) || {}).unread || 0;
+  useEffect(() => {
+    if (screen !== "chat" || !activeChatId || !activeUnread) return;
+    setChats((prev) => prev.map((c) => (c.id === activeChatId && c.unread ? { ...c, unread: 0 } : c)));
+  }, [screen, activeChatId, activeUnread]);
 
   // Mark as read when the person opens a real chat.
   useEffect(() => {
@@ -9154,6 +9195,8 @@ function App() {
   // Spends the fictional ⭐ Stars balance to grant the "starVerified" badge —
   // works for any badgesByChat key, "me" (own profile) included.
   function handleBuyVerification(targetKey) {
+    showToast("Верификацию выдаёт только администрация NovaGram");
+    return;
     const current = badgesByChat[targetKey] || { verified: false, badgeIds: [], customBadgeIds: [] };
     if ((current.badgeIds || []).includes("starVerified")) {
       showToast("Верификация уже приобретена");
@@ -9456,7 +9499,7 @@ function App() {
       {screen === "gifts" && (
         <GiftShopScreen accent={accent} chats={chats} starsBalance={starsBalance} receivedGifts={receivedGifts}
           onSend={handleSendGift} onUpgrade={handleUpgradeGift} onBack={() => setScreen("settings")}
-          onFind={serverUrl && netSession ? handleGlobalSearch : null} onAddFound={(u) => applyRemoteUser(u, { create: true, preview: "Чат создан" })} />
+          dailyInfo={dailyInfo} onFind={serverUrl && netSession ? handleGlobalSearch : null} onAddFound={(u) => applyRemoteUser(u, { create: true, preview: "Чат создан" })} />
       )}
 
       {screen === "premium" && (

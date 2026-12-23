@@ -63,9 +63,9 @@ const ADMIN_NUMBER = makeNumber("000000");
 const tokenFor = (n) => n + "." + hmac("tok:" + n).slice(0, 32);
 function userByToken(tok) {
   if (typeof tok !== "string" || tok.length > 60) return null;
-  const i = tok.indexOf("."); if (i < 3) return null;
+  const i = tok.indexOf("."); if (i < 1) return null;
   const n = tok.slice(0, i);
-  if (!/^\d{3,15}$/.test(n) || tokenFor(n) !== tok || db.revoked.includes(n) || !isIssued(n)) return null;
+  if (!/^\d{1,15}$/.test(n) || tokenFor(n) !== tok || db.revoked.includes(n) || !isIssued(n)) return null;
   if (!db.users[n]) db.users[n] = { id: n, name: "Пользователь", username: "", bio: "", created: Date.now() };
   return db.users[n];
 }
@@ -130,6 +130,13 @@ function cleanGift(raw) {
 }
 const NFT_VARIANTS = ["original", "gold", "silver", "bronze"];
 const validNft = (g) => !!g && g.id === "trophy" && g.crafted && NFT_VARIANTS.includes(g.variant);
+// Public showcase kept on the server too (so a gift shows in the profile right away, even if the receiver is offline).
+function showAdd(u, g) { if (!u || !g) return; u.gifts = Array.isArray(u.gifts) ? u.gifts : []; u.gifts.push(g); if (u.gifts.length > 60) u.gifts.shift(); }
+function showDel(u, id, crafted, variant, num) {
+  if (!u || !Array.isArray(u.gifts)) return;
+  let i = u.gifts.findIndex((x) => x.id === id && !!x.crafted === !!crafted && (!variant || x.variant === variant) && (!num || x.num === num));
+  if (i < 0) return; u.gifts.splice(i, 1); if ((u.giftPins || 0) > i) u.giftPins = Math.max(0, u.giftPins - 1);
+}
 function queueGrant(to, fromUser, payload) {   // delivered like an owner grant (persisted in the inbox until the client acknowledges it)
   const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(fromUser), to, type: "grant", content: JSON.stringify(payload), ts: Date.now() };
   (db.inbox[to] = db.inbox[to] || []).push(m);
@@ -179,7 +186,7 @@ const $=i=>document.getElementById(i);const fmt=n=>'+'+n.slice(0,3)+' '+n.slice(
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({key:$('k').value},b||{}))});return r.json()}
 async function issue(){const sel=$('cs').value;const r=await api('/api/issue',{count:+$('c').value,label:$('l').value,cc:$('cc').value||(sel&&sel!=='random'?sel:''),random:sel==='random'&&!$('cc').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>В приложении: код страны в первое поле, остальные цифры во второе</small>'+r.items.map(i=>'<code>+'+i.cc+' '+i.number.slice(i.cc.length)+(i.country?' · '+i.country:'')+'</code>').join('')}
 async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+' · Владелец: '+r.owner+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a>'+(u.claimed?' · <a href=# onclick="unc(\\\''+u.id+'\\\',event)">сбросить привязку</a>':'')+'</code>').join('')}
-async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. Вводи: первые 3 цифры в поле кода, остальные в длинное поле.</small><code>'+r.number+'</code>'}
+async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. Вводи: первые 1–3 цифры в поле кода, остальные в длинное поле.</small><code>'+r.number+'</code>'}
 async function owner(){const r=await api('/api/owner',{number:$('ow').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Владелец назначен: '+r.owner+'. Зайди этим номером заново.</small>'}
 async function unc(n,e){e.preventDefault();await api('/api/unclaim',{number:n});list()}
 async function rev(n,e){e.preventDefault();await api('/api/revoke',{number:n});list()}
@@ -289,7 +296,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === "/api/owner") {
         const n = String(b.number || "").replace(/\D/g, "");
-        if (n.length < 3 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 3–15 цифр" });
+        if (n.length < 1 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 1–15 цифр" });
         if (OWNER_ENV) return send(res, 403, { error: "Владелец задан в Render (OWNER_NUMBER) и не меняется отсюда" });
         db.owner = n; if (!isIssued(n)) db.custom.push(n); save();
         return send(res, 200, { owner: n });
@@ -301,7 +308,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === "/api/custom") {
         const n = String(b.number || "").replace(/\D/g, "");
-        if (n.length < 3 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 3–15 цифр" });
+        if (n.length < 1 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 1–15 цифр" });
         if (!db.custom.includes(n)) db.custom.push(n);
         db.revoked = db.revoked.filter((x) => x !== n);
         save(); return send(res, 200, { number: n, permanent: envCustom.includes(n) });
@@ -367,7 +374,7 @@ const server = http.createServer(async (req, res) => {
         for (const x of arr) { const g = cleanGift(JSON.stringify(x || {})); if (g && (validNft(g) || (g.id in PRICES && !g.crafted))) out.push(g); }
         me.gifts = out; me.giftPins = Math.max(0, Math.min(out.length, Math.floor(Number(gj && gj.pins) || 0)));
       }
-      if (b.rating !== undefined) me.rating = Math.max(0, Math.min(1000000, Math.floor(Number(b.rating) || 0)));
+      if (b.rating !== undefined) me.rating = Math.max(-1, Math.min(1000000000, Math.floor(Number(b.rating) || 0)));
       if (b.extras !== undefined) me.extras = nowOwner ? cleanExtras(b.extras, 100) : userExtras(b.extras, me.extras);
       if (nowOwner) { if (b.badge !== undefined) me.badge = cleanBadge(b.badge); if (b.marks !== undefined) me.marks = cleanMarks(b.marks); }
       me.synced = true;
@@ -396,8 +403,8 @@ const server = http.createServer(async (req, res) => {
       }
       let payload = null;
       if (kind === "stars" || kind === "gram") { const d = Math.round(Number(b.amount) || 0); if (!d || Math.abs(d) > 1e9) return send(res, 400, { error: "Неверная сумма" }); payload = { kind, amount: d }; }
-      else if (kind === "gift") { const g = cleanGift(JSON.stringify(b.gift || {})); if (!g) return send(res, 400, { error: "Неверный подарок" }); payload = { kind, gift: g }; }
-      else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 12) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); }
+      else if (kind === "gift") { const g = cleanGift(JSON.stringify(b.gift || {})); if (!g) return send(res, 400, { error: "Неверный подарок" }); payload = { kind, gift: g }; showAdd(target, g); }
+      else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 12) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); showDel(target, payload.giftId, payload.nft, payload.variant, 0); }
       else return send(res, 400, { error: "Неизвестное действие" });
       const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to: t, type: "grant", content: JSON.stringify(payload), ts: Date.now() };
       (db.inbox[t] = db.inbox[t] || []).push(m);
@@ -442,6 +449,7 @@ const server = http.createServer(async (req, res) => {
         const g = cleanGift(typeof b.gift === "string" ? b.gift : JSON.stringify(b.gift || {}));
         if (!validNft(g)) return send(res, 400, { error: "Передать можно только NFT" });
         g.fromName = me.name; g.anonymous = false;
+        showAdd(target, g); showDel(me, g.id, true, g.variant, g.num);
         queueGrant(to, me, { kind: "gift", gift: g, fromName: me.name, note: me.name + " передал(а) вам NFT «" + g.name + " #" + g.num + "»" });
         save(); return send(res, 200, { ok: true });
       }
@@ -458,6 +466,7 @@ const server = http.createServer(async (req, res) => {
         if (db.market.some((l) => l.seller === me.id && l.gift.variant === g.variant && l.gift.num === g.num && g.num)) return send(res, 400, { error: "Этот NFT уже на маркете" });
         g.fromName = ""; 
         const l = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), seller: me.id, sellerName: me.name, gift: g, cur, price, ts: Date.now() };
+        showDel(me, g.id, true, g.variant, g.num);
         db.market.push(l); save();
         return send(res, 200, { ok: true, id: l.id });
       }
@@ -467,6 +476,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/market/cancel") {
         if (l.seller !== me.id) return send(res, 403, { error: "Это не ваш лот" });
         db.market.splice(i, 1);
+        showAdd(me, l.gift);
         queueGrant(me.id, me, { kind: "gift", gift: l.gift, fromName: "Маркет", note: "NFT «" + l.gift.name + " #" + l.gift.num + "» снят с продажи" });
         save(); return send(res, 200, { ok: true });
       }
@@ -474,6 +484,7 @@ const server = http.createServer(async (req, res) => {
       if (l.seller === me.id) return send(res, 400, { error: "Нельзя купить свой лот" });
       db.market.splice(i, 1);
       const seller = db.users[l.seller];
+      showAdd(me, Object.assign({}, l.gift, { fromName: l.sellerName }));
       const net = l.cur === "stars" ? Math.floor(l.price * 0.95) : cutAmt(l.price * 0.95);
       queueGrant(me.id, seller || me, { kind: "gift", gift: Object.assign({}, l.gift, { fromName: l.sellerName }), fromName: l.sellerName, note: "Вы купили NFT «" + l.gift.name + " #" + l.gift.num + "»" });
       if (seller) queueGrant(seller.id, me, { kind: l.cur, amount: net, label: "Продажа NFT на маркете", note: "Ваш NFT «" + l.gift.name + " #" + l.gift.num + "» купили: +" + net + (l.cur === "stars" ? " ⭐" : " GRAM") });
@@ -501,6 +512,7 @@ const server = http.createServer(async (req, res) => {
           g = Object.assign({}, g, { price: PRICES[g.id], crafted: false, variant: "", model: "", backdrop: null, pattern: null, num: 0, origin: "", modelPerm: 0, backdropPerm: 0, patternPerm: 0 });
         }
         content = JSON.stringify(g);
+        showAdd(target, g);
       }
       if (!content.trim()) return send(res, 400, { error: "empty" });
       const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to, type, content, ts: Date.now() };

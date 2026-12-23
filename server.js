@@ -86,7 +86,7 @@ const OWNER_ENV = String(process.env.OWNER_NUMBER || process.env.ADMIN_NUMBER_OW
 const ownerNumber = () => (OWNER_ENV ? OWNER_ENV : (db.owner || ADMIN_NUMBER));
 const RESERVED = ["nova", "novagram"];
 const GZ = {};
-const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, worn: u.worn || null, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
+const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, worn: u.worn || null, rating: u.rating || 0, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
 const pub = (u) => Object.assign(pubLite(u), { avatar: u.avatar || "" });
 const ownerPub = () => { const n = ownerNumber(); return db.users[n] ? pub(db.users[n]) : { id: n, name: "Nova", username: "Nova", bio: "", badge: null, extras: [], card: null, marks: null, created: 0, avatarV: 0, upd: {}, avatar: "" }; };
 const str = (v, max) => String(v == null ? "" : v).slice(0, max);
@@ -332,6 +332,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (b.card !== undefined) me.card = cleanCard(b.card);
       if (b.worn !== undefined) { const wg = b.worn ? cleanGift(String(b.worn).slice(0, 4000)) : null; me.worn = wg && wg.crafted && wg.variant ? wg : null; }
+      if (b.rating !== undefined) me.rating = Math.max(0, Math.min(1000000, Math.floor(Number(b.rating) || 0)));
       if (b.extras !== undefined) me.extras = nowOwner ? cleanExtras(b.extras, 100) : userExtras(b.extras, me.extras);
       if (nowOwner) { if (b.badge !== undefined) me.badge = cleanBadge(b.badge); if (b.marks !== undefined) me.marks = cleanMarks(b.marks); }
       me.synced = true;
@@ -408,8 +409,13 @@ const server = http.createServer(async (req, res) => {
         content = String(amt);
       }
       if (type === "gift") {
-        const g = cleanGift(content);
+        let g = cleanGift(content);
         if (!g) return send(res, 400, { error: "Неверный подарок" });
+        if (!isOwner) {   // regular users can only send the six ordinary gifts at their real prices - no forged NFTs
+          const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50 };
+          if (!(g.id in PRICES)) return send(res, 400, { error: "Этот подарок отправить нельзя" });
+          g = Object.assign({}, g, { price: PRICES[g.id], crafted: false, variant: "", model: "", backdrop: null, pattern: null, num: 0, origin: "", modelPerm: 0, backdropPerm: 0, patternPerm: 0 });
+        }
         content = JSON.stringify(g);
       }
       if (!content.trim()) return send(res, 400, { error: "empty" });

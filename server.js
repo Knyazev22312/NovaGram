@@ -17,7 +17,7 @@ const CLIENT_FILE = process.env.CLIENT_FILE || path.join(__dirname, "nova.html")
 const REST_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "");
 const REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const REST_KEY = "novagram_db";
-let db = { users: {}, inbox: {}, revoked: [], labels: {}, custom: [], owner: "", claims: {} };
+let db = { users: {}, inbox: {}, revoked: [], labels: {}, custom: [], owner: "", claims: {}, market: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
 async function loadRemote() {
   if (!REST_URL || !REST_TOKEN) return;
@@ -53,7 +53,10 @@ const envCustom = (process.env.CUSTOM_NUMBERS || "").split(/[\s,;]+/).map((x) =>
 const isCustom = (n) => envCustom.includes(n) || (db.custom || []).includes(n);
 const LOCK_NUMBERS = process.env.LOCK_NUMBERS === "1";   // 1 = only custom numbers (CUSTOM_NUMBERS / added by hand) can log in, random issued ones are switched off
 function isIssued(n) { return isCustom(n) || (!LOCK_NUMBERS && validNumber(n)); }
-function validNumber(n) { return /^888\d{12}$/.test(n) && checkDigits(n.slice(0, 9)) === n.slice(9); }
+function validNumber(n) { return /^\d{15}$/.test(n) && checkDigits(n.slice(0, 9)) === n.slice(9); }   // any 15 digits: country code + random digits + 6 check digits
+// Country codes the admin can pick (or "random country"): every continent, not only Europe.
+const COUNTRIES = [["1","США / Канада"],["7","Россия / Казахстан"],["20","Египет"],["27","ЮАР"],["30","Греция"],["31","Нидерланды"],["33","Франция"],["34","Испания"],["36","Венгрия"],["39","Италия"],["40","Румыния"],["41","Швейцария"],["43","Австрия"],["44","Великобритания"],["45","Дания"],["46","Швеция"],["47","Норвегия"],["48","Польша"],["49","Германия"],["51","Перу"],["52","Мексика"],["53","Куба"],["54","Аргентина"],["55","Бразилия"],["56","Чили"],["57","Колумбия"],["58","Венесуэла"],["60","Малайзия"],["61","Австралия"],["62","Индонезия"],["63","Филиппины"],["64","Новая Зеландия"],["65","Сингапур"],["66","Таиланд"],["81","Япония"],["82","Южная Корея"],["84","Вьетнам"],["86","Китай"],["90","Турция"],["91","Индия"],["92","Пакистан"],["93","Афганистан"],["94","Шри-Ланка"],["98","Иран"],["212","Марокко"],["213","Алжир"],["216","Тунис"],["234","Нигерия"],["254","Кения"],["255","Танзания"],["351","Португалия"],["353","Ирландия"],["358","Финляндия"],["359","Болгария"],["370","Литва"],["371","Латвия"],["372","Эстония"],["373","Молдова"],["374","Армения"],["375","Беларусь"],["380","Украина"],["381","Сербия"],["385","Хорватия"],["420","Чехия"],["421","Словакия"],["880","Бангладеш"],["966","Саудовская Аравия"],["971","ОАЭ"],["972","Израиль"],["977","Непал"],["992","Таджикистан"],["993","Туркменистан"],["994","Азербайджан"],["995","Грузия"],["996","Киргизия"],["998","Узбекистан"]];
+function numberWithCode(cc) { let r = ""; for (let i = 0; i < 9 - cc.length; i++) r += String(crypto.randomInt(0, 10)); const body = cc + r; return body + checkDigits(body); }
 function randomNumber() { return makeNumber(String(crypto.randomInt(0, 1000000)).padStart(6, "0")); }
 const ADMIN_NUMBER = makeNumber("000000");
 // token = "<number>.<signature>": verifiable without the database, so sessions survive a server restart.
@@ -87,7 +90,7 @@ const ownerNumber = () => (OWNER_ENV ? OWNER_ENV : (db.owner || ADMIN_NUMBER));
 const RESERVED = ["nova", "novagram"];
 const GZ = {};
 const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, worn: u.worn || null, rating: u.rating || 0, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
-const pub = (u) => Object.assign(pubLite(u), { avatar: u.avatar || "" });
+const pub = (u) => Object.assign(pubLite(u), { avatar: u.avatar || "", gifts: u.gifts || [], giftPins: u.giftPins || 0 });
 const ownerPub = () => { const n = ownerNumber(); return db.users[n] ? pub(db.users[n]) : { id: n, name: "Nova", username: "Nova", bio: "", badge: null, extras: [], card: null, marks: null, created: 0, avatarV: 0, upd: {}, avatar: "" }; };
 const str = (v, max) => String(v == null ? "" : v).slice(0, max);
 function cleanBadge(b) {
@@ -125,6 +128,14 @@ function cleanGift(raw) {
     variant: str(g.variant, 12), origin: str(g.origin, 12), comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
   };
 }
+const NFT_VARIANTS = ["original", "gold", "silver", "bronze"];
+const validNft = (g) => !!g && g.id === "trophy" && g.crafted && NFT_VARIANTS.includes(g.variant);
+function queueGrant(to, fromUser, payload) {   // delivered like an owner grant (persisted in the inbox until the client acknowledges it)
+  const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(fromUser), to, type: "grant", content: JSON.stringify(payload), ts: Date.now() };
+  (db.inbox[to] = db.inbox[to] || []).push(m);
+  if (db.inbox[to].length > 500) db.inbox[to].shift();
+  push(to, "message", m);
+}
 function cleanAvatar(v) { return typeof v === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(v) && v.length <= 30000 ? v : null; }
 function cleanExtras(a, max) {
   if (!Array.isArray(a)) return [];
@@ -160,13 +171,13 @@ const isAdminKey = (k) => typeof k === "string" && k.length === ADMIN_KEY.length
 
 const ADMIN_PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>NovaGram admin</title>
 <style>body{font:16px system-ui;background:#0b1220;color:#e2e8f0;max-width:480px;margin:0 auto;padding:20px}input,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;width:100%;box-sizing:border-box;margin:4px 0}button{background:#2563eb;border:0}code{display:block;padding:8px;background:#111827;border-radius:8px;margin:4px 0;word-break:break-all}small{color:#94a3b8}</style>
-<h2>NovaGram — выдача номеров</h2><input id=k type=password placeholder="ADMIN_KEY"><input id=l placeholder="Кому (метка, необязательно)"><input id=c type=number value=1 min=1 max=20>
+<h2>NovaGram — выдача номеров</h2><input id=k type=password placeholder="ADMIN_KEY"><input id=l placeholder="Кому (метка, необязательно)"><select id=cs style="font:inherit;padding:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;width:100%;box-sizing:border-box;margin:4px 0"></select><input id=cc placeholder="Или свой код страны, например 380 или 7 (важнее списка)" inputmode=numeric><input id=c type=number value=1 min=1 max=20>
 <button onclick=issue()>Выдать номер(а)</button><button onclick=list() style="background:#334155">Список выданных</button>
 <hr style="border-color:#334155;margin:18px 0"><input id=ow placeholder="Номер владельца (@Nova), например 888" inputmode=numeric><button onclick=owner() style="background:#0891b2">Назначить владельцем</button>
 <hr style="border-color:#334155;margin:18px 0"><input id=cn placeholder="Свой номер, например 888 или 888777" inputmode=numeric><button onclick=custom() style="background:#7c3aed">Добавить свой номер</button><div id=o></div><script>
-const $=i=>document.getElementById(i);const fmt=n=>'+'+n.slice(0,3)+' '+n.slice(3);
+const $=i=>document.getElementById(i);const fmt=n=>'+'+n.slice(0,3)+' '+n.slice(3);const CT=${JSON.stringify(COUNTRIES)};$('cs').innerHTML='<option value="">888 — служебный код (по умолчанию)</option><option value="random">🎲 Случайная страна (весь мир)</option>'+CT.map(c=>'<option value="'+c[0]+'">+'+c[0]+' — '+c[1]+'</option>').join('');
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({key:$('k').value},b||{}))});return r.json()}
-async function issue(){const r=await api('/api/issue',{count:+$('c').value,label:$('l').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Номер вводится в приложении: код +888, дальше 12 цифр</small>'+r.numbers.map(n=>'<code>'+fmt(n)+'</code>').join('')}
+async function issue(){const sel=$('cs').value;const r=await api('/api/issue',{count:+$('c').value,label:$('l').value,cc:$('cc').value||(sel&&sel!=='random'?sel:''),random:sel==='random'&&!$('cc').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>В приложении: код страны в первое поле, остальные цифры во второе</small>'+r.items.map(i=>'<code>+'+i.cc+' '+i.number.slice(i.cc.length)+(i.country?' · '+i.country:'')+'</code>').join('')}
 async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+' · Владелец: '+r.owner+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a>'+(u.claimed?' · <a href=# onclick="unc(\\\''+u.id+'\\\',event)">сбросить привязку</a>':'')+'</code>').join('')}
 async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. Вводи: первые 3 цифры в поле кода, остальные в длинное поле.</small><code>'+r.number+'</code>'}
 async function owner(){const r=await api('/api/owner',{number:$('ow').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Владелец назначен: '+r.owner+'. Зайди этим номером заново.</small>'}
@@ -180,8 +191,7 @@ const server = http.createServer(async (req, res) => {
   // Render's proxy APPENDS the real client address at the end of X-Forwarded-For; anything before it is client-supplied and can be faked, so only the last entry is trusted.
   const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean);
   const ip = String(req.headers["cf-connecting-ip"] || (xff.length ? xff[xff.length - 1] : req.socket.remoteAddress || "?")).slice(0, 64);
-  if (blocked(ip)) { res.writeHead(429, { "Retry-After": "600" }); return res.end(); }
-  if (limited("all:" + ip, 400, 60000)) { strike(ip, 3); res.writeHead(429, { "Retry-After": "60" }); return res.end(); }
+  if (limited("all:" + ip, 3000, 60000)) { res.writeHead(429, { "Retry-After": "60" }); return res.end(); }
   if (req.method === "OPTIONS") return send(res, 204, {});
   try {
     if (req.method === "GET" && /^\/anims\/[a-z0-9_-]{1,40}\.(webp|json)$/.test(url.pathname)) {
@@ -227,8 +237,17 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { user: pub(u) });
     }
 
+    if (req.method === "GET" && url.pathname === "/api/market") {
+      const me = userByToken(url.searchParams.get("token")); if (!me) return send(res, 401, { error: "bad token" });
+      if (limited("mkt:" + me.id, 40, 60000)) return send(res, 429, { error: "too many requests" });
+      db.market = Array.isArray(db.market) ? db.market : [];
+      return send(res, 200, { items: db.market.slice(-300).reverse().map((l) => ({ id: l.id, seller: l.seller, sellerName: l.sellerName, gift: l.gift, cur: l.cur, price: l.price, ts: l.ts, mine: l.seller === me.id })) });
+    }
+
     if (req.method !== "POST") return send(res, 404, { error: "not found" });
     const b = await body(req);
+
+    if ((url.pathname === "/api/login" || url.pathname.startsWith("/api/issue") || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner" || url.pathname === "/api/unclaim" || url.pathname === "/api/list") && blocked(ip)) return send(res, 429, { error: "Слишком много неудачных попыток, подожди 15 минут" });
 
     if (url.pathname === "/api/login") {
       if (limited("login:" + ip, 12, 60000)) return send(res, 429, { error: "Слишком много попыток, подожди минуту" });
@@ -256,9 +275,17 @@ const server = http.createServer(async (req, res) => {
       if (limited("admglobal", 60, 60000)) return send(res, 429, { error: "too many requests" });
       if (!isAdminKey(b.key)) { strike(ip, 4); return send(res, 403, { error: "Неверный ключ" }); }
       if (url.pathname === "/api/issue") {
-        const count = Math.min(20, Math.max(1, Number(b.count) || 1)); const out = [];
-        for (let i = 0; i < count; i++) { const n = randomNumber(); out.push(n); if (b.label) db.labels[n] = cleanName(b.label, 40); }
-        save(); return send(res, 200, { numbers: out });
+        const count = Math.min(20, Math.max(1, Number(b.count) || 1)); const out = []; const items = [];
+        const ccIn = String(b.cc || "").replace(/\D/g, "");
+        if (ccIn && (ccIn.length > 3 || ccIn[0] === "0")) return send(res, 400, { error: "Код страны — от 1 до 3 цифр, без нуля в начале" });
+        for (let i = 0; i < count; i++) {
+          let cc = ccIn;
+          if (!cc) { const pool = COUNTRIES.map((c) => c[0]); cc = b.random ? pool[crypto.randomInt(0, pool.length)] : "888"; }
+          const n = cc === "888" && !b.random && !ccIn ? randomNumber() : numberWithCode(cc);
+          out.push(n); const c = COUNTRIES.find((x) => x[0] === cc); items.push({ number: n, cc, country: c ? c[1] : "" });
+          if (b.label) db.labels[n] = cleanName(b.label, 40);
+        }
+        save(); return send(res, 200, { numbers: out, items });
       }
       if (url.pathname === "/api/owner") {
         const n = String(b.number || "").replace(/\D/g, "");
@@ -289,7 +316,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     const me = userByToken(b.token);
-    if (!me) { strike(ip, 40); return send(res, 401, { error: "bad token" }); }
+    if (!me) return send(res, 401, { error: "bad token" });
 
     const isOwner = me.id === ownerNumber();
     const FAKE_MSG = "Упс! Вы не можете менять своё описание профиля, так как были помечены как FAKE.";
@@ -332,6 +359,14 @@ const server = http.createServer(async (req, res) => {
       }
       if (b.card !== undefined) me.card = cleanCard(b.card);
       if (b.worn !== undefined) { const wg = b.worn ? cleanGift(String(b.worn).slice(0, 4000)) : null; me.worn = wg && wg.crafted && wg.variant ? wg : null; }
+      if (b.gifts !== undefined) {
+        let gj = null; try { gj = typeof b.gifts === "string" ? JSON.parse(b.gifts) : b.gifts; } catch (e) {}
+        const arr = gj && Array.isArray(gj.list) ? gj.list.slice(0, 60) : [];
+        const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50 };
+        const out = [];
+        for (const x of arr) { const g = cleanGift(JSON.stringify(x || {})); if (g && (validNft(g) || (g.id in PRICES && !g.crafted))) out.push(g); }
+        me.gifts = out; me.giftPins = Math.max(0, Math.min(out.length, Math.floor(Number(gj && gj.pins) || 0)));
+      }
       if (b.rating !== undefined) me.rating = Math.max(0, Math.min(1000000, Math.floor(Number(b.rating) || 0)));
       if (b.extras !== undefined) me.extras = nowOwner ? cleanExtras(b.extras, 100) : userExtras(b.extras, me.extras);
       if (nowOwner) { if (b.badge !== undefined) me.badge = cleanBadge(b.badge); if (b.marks !== undefined) me.marks = cleanMarks(b.marks); }
@@ -394,6 +429,55 @@ const server = http.createServer(async (req, res) => {
       db.revoked = db.revoked.includes(t) ? db.revoked.filter((x) => x !== t) : db.revoked.concat(t);
       const set = clients.get(t); if (set) for (const r of set) r.end();
       save(); return send(res, 200, { ok: true, banned: db.revoked.includes(t) });
+    }
+
+    if (url.pathname === "/api/market/list" || url.pathname === "/api/market/cancel" || url.pathname === "/api/market/buy" || url.pathname === "/api/transfer") {
+      if (limited("mkw:" + me.id, 20, 60000)) return send(res, 429, { error: "Слишком быстро" });
+      db.market = Array.isArray(db.market) ? db.market : [];
+      const cutAmt = (v) => Math.round(v * 100) / 100;
+      if (url.pathname === "/api/transfer") {
+        const to = String(b.to || "").replace(/\D/g, "");
+        const target = db.users[to];
+        if (!target || db.revoked.includes(to) || to === me.id) return send(res, 404, { error: "Пользователь не найден" });
+        const g = cleanGift(typeof b.gift === "string" ? b.gift : JSON.stringify(b.gift || {}));
+        if (!validNft(g)) return send(res, 400, { error: "Передать можно только NFT" });
+        g.fromName = me.name; g.anonymous = false;
+        queueGrant(to, me, { kind: "gift", gift: g, fromName: me.name, note: me.name + " передал(а) вам NFT «" + g.name + " #" + g.num + "»" });
+        save(); return send(res, 200, { ok: true });
+      }
+      if (url.pathname === "/api/market/list") {
+        const g = cleanGift(typeof b.gift === "string" ? b.gift : JSON.stringify(b.gift || {}));
+        if (!validNft(g)) return send(res, 400, { error: "На маркет можно выставить только NFT" });
+        const cur = b.cur === "gram" ? "gram" : "stars";
+        let price = Number(b.price);
+        if (!(price > 0) || price > 1e7) return send(res, 400, { error: "Неверная цена" });
+        price = cur === "stars" ? Math.floor(price) : cutAmt(price);
+        if (cur === "stars" && price < 200) return send(res, 400, { error: "Минимальная цена — 200 ⭐" });
+        if (cur === "gram" && price < 7) return send(res, 400, { error: "Минимальная цена — 7 GRAM" });
+        if (db.market.filter((l) => l.seller === me.id).length >= 30) return send(res, 400, { error: "Не больше 30 лотов" });
+        if (db.market.some((l) => l.seller === me.id && l.gift.variant === g.variant && l.gift.num === g.num && g.num)) return send(res, 400, { error: "Этот NFT уже на маркете" });
+        g.fromName = ""; 
+        const l = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), seller: me.id, sellerName: me.name, gift: g, cur, price, ts: Date.now() };
+        db.market.push(l); save();
+        return send(res, 200, { ok: true, id: l.id });
+      }
+      const i = db.market.findIndex((l) => l.id === String(b.id || ""));
+      if (i < 0) return send(res, 404, { error: "Лот уже продан или снят" });
+      const l = db.market[i];
+      if (url.pathname === "/api/market/cancel") {
+        if (l.seller !== me.id) return send(res, 403, { error: "Это не ваш лот" });
+        db.market.splice(i, 1);
+        queueGrant(me.id, me, { kind: "gift", gift: l.gift, fromName: "Маркет", note: "NFT «" + l.gift.name + " #" + l.gift.num + "» снят с продажи" });
+        save(); return send(res, 200, { ok: true });
+      }
+      // buy: the lot is removed first (so nobody else can take it), then the NFT goes to the buyer and 95% of the price to the seller
+      if (l.seller === me.id) return send(res, 400, { error: "Нельзя купить свой лот" });
+      db.market.splice(i, 1);
+      const seller = db.users[l.seller];
+      const net = l.cur === "stars" ? Math.floor(l.price * 0.95) : cutAmt(l.price * 0.95);
+      queueGrant(me.id, seller || me, { kind: "gift", gift: Object.assign({}, l.gift, { fromName: l.sellerName }), fromName: l.sellerName, note: "Вы купили NFT «" + l.gift.name + " #" + l.gift.num + "»" });
+      if (seller) queueGrant(seller.id, me, { kind: l.cur, amount: net, label: "Продажа NFT на маркете", note: "Ваш NFT «" + l.gift.name + " #" + l.gift.num + "» купили: +" + net + (l.cur === "stars" ? " ⭐" : " GRAM") });
+      save(); return send(res, 200, { ok: true, cur: l.cur, price: l.price });
     }
 
     if (url.pathname === "/api/send") {

@@ -1433,10 +1433,48 @@ function GiftArt({ gift, size, tag, preview, animate }) {
   );
 }
 
-const GiftActions = { upgrade: null, isAdmin: false };
+const GiftActions = { upgrade: null, isAdmin: false, exchange: null, transfer: null, refreshUser: null, list: null, chats: null, find: null };
+const NFT_TRANSFER_FEE = 25, NFT_MIN_STARS = 200, NFT_MIN_GRAM = 7;
+const exchangeValue = (g) => Math.floor((Number(g && g.price) || 0) * 0.85);
 
 /* ---------- Gift shop (Settings -> Подарки): buy a gift and send it to anyone, or to yourself ---------- */
-function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound, dailyInfo }) {
+function MarketPane({ accent, onLoad, onBuy, onCancel, starsBalance, gramBalance }) {
+  const [items, setItems] = useState(null);
+  const [err, setErr] = useState("");
+  const [sel, setSel] = useState(null);
+  const load = () => { setErr(""); onLoad().then((r) => setItems(r || [])).catch(() => { setErr("Не удалось загрузить маркет"); setItems([]); }); };
+  useEffect(() => { load(); }, []);
+  const label = (it) => it.cur === "stars" ? "⭐ " + it.price : formatGramShort(it.price) + " GRAM";
+  return (
+    <div className="flex-1 overflow-y-auto px-4 pb-8">
+      <div className="flex items-center justify-between mt-4 mb-2">
+        <p className="text-xs text-slate-500 uppercase tracking-wide">Все NFT на продаже{items ? " · " + items.length : ""}</p>
+        <button onClick={load} className="text-xs text-cyan-400">↻ Обновить</button>
+      </div>
+      {items === null && <p className="text-sm text-slate-500 text-center py-10">Загрузка…</p>}
+      {err && <p className="text-sm text-rose-400 text-center py-3">{err}</p>}
+      {items && items.length === 0 && !err && <p className="text-sm text-slate-500 text-center py-10 leading-relaxed">Пока никто не продаёт NFT.<br />Выставь свой: открой NFT в профиле → «Продать».</p>}
+      <div className="grid grid-cols-3 gap-2.5">
+        {(items || []).map((it) => (
+          <button key={it.id} onClick={() => setSel(it)} className="flex flex-col items-stretch rounded-2xl bg-slate-800/50 p-1.5 text-center hover:scale-[1.03] active:scale-95 transition-transform">
+            <GiftArt gift={it.gift} size="sm" />
+            <span className="text-white text-[11px] font-medium truncate mt-1.5">{it.gift.name} #{it.gift.num}</span>
+            <span className={"text-xs font-semibold " + (it.cur === "stars" ? "text-amber-300" : "text-cyan-300")}>{label(it)}</span>
+            {it.mine && <span className="text-[10px] text-slate-500">ваш лот</span>}
+          </button>
+        ))}
+      </div>
+      {sel && ReactDOM.createPortal(
+        <GiftDetailModal gift={{ ...sel.gift, fromName: sel.sellerName }} accent={accent} onClose={() => setSel(null)}
+          market={{ mine: sel.mine, priceLabel: label(sel), canAfford: sel.cur === "stars" ? starsBalance >= sel.price : gramBalance >= sel.price, onBuy: () => onBuy(sel).then(load), onCancel: () => onCancel(sel).then(load) }} />,
+        document.body
+      )}
+    </div>
+  );
+}
+
+function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound, dailyInfo, gramBalance, onMarketLoad, onMarketBuy, onMarketCancel }) {
+  const [tab, setTab] = useState("shop");
   const people = chats.filter((c) => c.kind === "personal" && !c.bot);
   const selfChat = people.find((c) => c.saved);
   const [to, setTo] = useState(selfChat ? selfChat.id : (people[0] && people[0].id));
@@ -1465,7 +1503,13 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
         <p className="font-display text-white text-lg font-semibold flex-1">Подарки</p>
         <span className="text-amber-300 text-sm font-semibold px-3 py-1 rounded-full bg-amber-950/50">⭐ {starsBalance}</span>
       </div>
-      <div className="flex-1 overflow-y-auto px-4 pb-8">
+      <div className="flex gap-2 px-4 pt-3 shrink-0">
+        {[["shop", "Магазин"], ["market", "Маркет"]].map(([k, l]) => (
+          <button key={k} onClick={() => setTab(k)} className={"flex-1 py-2 rounded-xl text-sm font-semibold border transition-colors " + (tab === k ? "text-white border-transparent" : "text-slate-300 border-slate-700 bg-slate-900")} style={tab === k ? { background: accentGradient(accent, 90) } : undefined}>{l}</button>
+        ))}
+      </div>
+      {tab === "market" && <MarketPane accent={accent} onLoad={onMarketLoad} onBuy={onMarketBuy} onCancel={onMarketCancel} starsBalance={starsBalance} gramBalance={gramBalance || 0} />}
+      <div className={"flex-1 overflow-y-auto px-4 pb-8 " + (tab === "market" ? "hidden" : "")}>
         {dailyInfo && (
           <div className="mt-4 rounded-2xl border border-amber-900/40 px-4 py-3 text-xs text-slate-300" style={{ background: "linear-gradient(90deg,#78350F33,#0f172a)" }}>
             <p className="text-amber-300 font-semibold mb-0.5">Ежедневные звёзды · день {Math.max(1, dailyInfo.streak)} из 7</p>
@@ -1635,18 +1679,25 @@ const RATING_COLORS = [["#94a3b8","#475569"],["#4ade80","#15803d"],["#2dd4bf","#
 function ratingThreshold(level) { return level <= 1 ? 0 : Math.round(12 * Math.pow(level - 1, 1.8)); }
 function ratingLevel(points) { let l = 1; while (l < 100 && points >= ratingThreshold(l + 1)) l++; return l; }
 const RATING_PATHS = {};
+// Shape families, in the order they unlock (every 2 levels): circle -> rounded square -> hexagon -> octagon -> shield -> then scalloped seals and sunbursts with more and more points.
 function levelShapePath(level) {
-  const g = Math.floor(level / 2);   // 0 for level 1, then one new shape per pair of levels
+  const g = Math.floor(level / 2);
   if (RATING_PATHS[g]) return RATING_PATHS[g];
-  const k = g - 1, n = 3 + (((k % 8) + 8) % 8), cyc = Math.floor(k / 8);
-  const a = g === 0 ? 0 : 0.05 + 0.025 * cyc, pw = cyc % 2 === 0 ? 1 : 0.5, R = 46 / (1 + a), N = 120;
   let d = "";
-  for (let i = 0; i < N; i++) {
-    const th = (i / N) * Math.PI * 2 - Math.PI / 2, c = Math.cos(n * (th + Math.PI / 2));
-    const r = R * (1 + a * Math.sign(c) * Math.pow(Math.abs(c), pw));
-    d += (i ? "L" : "M") + (50 + r * Math.cos(th)).toFixed(2) + " " + (50 + r * Math.sin(th)).toFixed(2);
+  const poly = (fn, N) => { let o = ""; for (let i = 0; i < N; i++) { const th = (i / N) * Math.PI * 2 - Math.PI / 2; const r = fn(th); o += (i ? "L" : "M") + (50 + r * Math.cos(th)).toFixed(2) + " " + (50 + r * Math.sin(th)).toFixed(2); } return o + "Z"; };
+  const rpoly = (n, round) => (th) => { const seg = (Math.PI * 2) / n; const x = (((th + Math.PI / 2) % seg) + seg) % seg - seg / 2; const sharp = Math.cos(Math.PI / n) / Math.cos(x); return 47 * ((1 - round) * sharp + round); };
+  if (g === 0) d = poly(() => 46, 90);
+  else if (g === 1) d = poly((th) => { const c = Math.abs(Math.cos(th)), sn = Math.abs(Math.sin(th)); return 46 / Math.pow(Math.pow(c, 4) + Math.pow(sn, 4), 0.25); }, 120);   // rounded square
+  else if (g === 2) d = poly(rpoly(6, 0.18), 180);
+  else if (g === 3) d = poly(rpoly(8, 0.2), 180);
+  else if (g === 4) d = "M50 4 L88 18 V50 C88 74 70 90 50 97 C30 90 12 74 12 50 V18 Z";
+  else {
+    const k = g - 5, seal = k % 2 === 0, step = Math.floor(k / 2), n = 8 + (step % 12), depth = 0.07 + 0.03 * Math.floor(step / 12);
+    d = seal
+      ? poly((th) => 47 * (1 - depth + depth * Math.abs(Math.cos((n * (th + Math.PI / 2)) / 2))), 240)                         // scalloped seal
+      : poly((th) => 47 * (1 - depth * 2.2 + depth * 2.2 * Math.pow(Math.abs(Math.cos((n * (th + Math.PI / 2)) / 2)), 3)), 240); // sunburst
   }
-  return (RATING_PATHS[g] = d + "Z");
+  return (RATING_PATHS[g] = d);
 }
 function LevelBadge({ level, size }) {
   const sz = size || 22, band = RATING_COLORS[Math.min(9, Math.floor((level - 1) / 10))], d = String(level).length;
@@ -1714,7 +1765,79 @@ function RatingSheet({ points, onClose, name, isMine, isAdmin, accent, rows }) {
   );
 }
 
-function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accent, onUpgrade, wearable, isWorn, onToggleWear }) {
+function DialogShell({ children, onClose }) {
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-6" style={{ backgroundColor: "rgba(2,6,23,0.75)" }} onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <div className="w-full max-w-xs rounded-3xl bg-slate-900 border border-slate-700 p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>{children}</div>
+    </div>,
+    document.body
+  );
+}
+function SellNftDialog({ gift, onClose, onConfirm, accent }) {
+  const [cur, setCur] = useState("stars");
+  const [val, setVal] = useState("");
+  const n = Number(String(val).replace(",", "."));
+  const min = cur === "stars" ? NFT_MIN_STARS : NFT_MIN_GRAM;
+  const valid = isFinite(n) && n >= min;
+  const net = !valid ? 0 : cur === "stars" ? Math.floor(n * 0.95) : Math.round(n * 95) / 100;
+  return (
+    <DialogShell onClose={onClose}>
+      <p className="text-white font-semibold text-base text-center">Продать NFT</p>
+      <p className="text-slate-400 text-xs text-center mt-1.5 leading-relaxed">Укажите цену NFT в звёздах или GRAM. Вы получите лишь 95% от стоимости подарка.</p>
+      <div className="flex gap-2 mt-3">
+        {[["stars", "⭐ Звёзды"], ["gram", "💎 GRAM"]].map(([k, l]) => (
+          <button key={k} onClick={() => setCur(k)} className={"flex-1 py-2 rounded-xl text-sm font-semibold border transition-colors " + (cur === k ? "text-white border-transparent" : "text-slate-300 border-slate-700 bg-slate-800/60")} style={cur === k ? { background: accentGradient(accent, 90) } : undefined}>{l}</button>
+        ))}
+      </div>
+      <input value={val} onChange={(e) => setVal(e.target.value.replace(/[^0-9.,]/g, "").slice(0, 10))} inputMode="decimal" placeholder={"Цена, минимум " + min} className="w-full mt-3 bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm outline-none focus:border-cyan-500" />
+      <p className="text-xs text-center mt-2 text-slate-400 h-4">{valid ? "Вы получите: " + net + (cur === "stars" ? " ⭐" : " GRAM") : "Минимум " + min + (cur === "stars" ? " ⭐" : " GRAM")}</p>
+      <div className="flex gap-2 mt-3">
+        <button onClick={onClose} className="flex-1 py-2.5 rounded-xl text-sm font-semibold bg-slate-800 text-slate-200">Отмена</button>
+        <button disabled={!valid} onClick={() => onConfirm(cur, cur === "stars" ? Math.floor(n) : Math.round(n * 100) / 100)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>Выставить</button>
+      </div>
+    </DialogShell>
+  );
+}
+function TransferNftDialog({ gift, onClose, onConfirm, accent }) {
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState(null);
+  const [pick, setPick] = useState(null);
+  const chats = ((GiftActions.chats && GiftActions.chats()) || []).filter((c) => c.remoteId);
+  useEffect(() => {
+    setFound(null);
+    const qq = q.trim();
+    if (!GiftActions.find || qq.replace(/^@/, "").length < 3) return;
+    let dead = false;
+    const tm = setTimeout(() => { GiftActions.find(qq).then((u) => { if (!dead) setFound(u || null); }).catch(() => {}); }, 450);
+    return () => { dead = true; clearTimeout(tm); };
+  }, [q]);
+  const list = chats.filter((c) => !q.trim() || (c.name || "").toLowerCase().includes(q.trim().toLowerCase()));
+  const rows = [...list.map((c) => ({ remoteId: c.remoteId, name: c.name })), ...(found && !chats.some((c) => String(c.remoteId) === String(found.id)) ? [{ remoteId: String(found.id), name: found.name }] : [])];
+  return (
+    <DialogShell onClose={onClose}>
+      <p className="text-white font-semibold text-base text-center">Передать NFT</p>
+      <p className="text-slate-400 text-xs text-center mt-1.5 leading-relaxed">Выберите, кому передать «{gift.name} #{gift.num}». Комиссия за передачу — ⭐ {NFT_TRANSFER_FEE}.</p>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Контакт, @username или номер" className="w-full mt-3 bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm outline-none focus:border-cyan-500" />
+      <div className="mt-2 max-h-44 overflow-y-auto">
+        {rows.length === 0 && <p className="text-xs text-slate-500 text-center py-3">Никого не найдено</p>}
+        {rows.map((r) => (
+          <button key={r.remoteId} onClick={() => setPick(r)} className={"w-full flex items-center gap-2.5 px-2 py-2 rounded-xl text-left " + (pick && pick.remoteId === r.remoteId ? "bg-cyan-950/50 ring-1 ring-cyan-600" : "hover:bg-slate-800")}>
+            <span className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-semibold shrink-0" style={{ background: accentGradient(accent, 135) }}>{(r.name || "?").trim().charAt(0).toUpperCase()}</span>
+            <span className="text-sm text-white truncate">{r.name}</span>
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-2 mt-3">
+        <button onClick={onClose} className="flex-1 py-2.5 rounded-xl text-sm font-semibold bg-slate-800 text-slate-200">Отмена</button>
+        <button disabled={!pick} onClick={() => onConfirm(pick)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>Передать · ⭐ {NFT_TRANSFER_FEE}</button>
+      </div>
+    </DialogShell>
+  );
+}
+
+function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accent, onUpgrade, wearable, isWorn, onToggleWear, onExchange, onTransfer, onSell, market }) {
+  const [dlg, setDlg] = useState(null);
+  const [confirmEx, setConfirmEx] = useState(false);
   const g = normalizeGift(gift);
   const tier = giftTier(g);
   const isNft = !!g.crafted;
@@ -1733,6 +1856,17 @@ function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accen
         <GiftArt gift={g} size="lg" animate />
         <p className="text-white font-semibold text-center mt-3">{g.name}</p>
         <p className="text-slate-400 text-xs text-center mb-3">{g.crafted ? "NFT · " + g.name + " #" + (g.num || "—") : "Обычный подарок · неограниченный выпуск"}</p>
+        {wearable && isNft && !market && (
+          <div className="grid grid-cols-3 gap-2 mb-3">
+            {[["↗", "Передать", () => setDlg("transfer")], ["👤", isWorn ? "Снять" : "Носить", () => { onToggleWear && onToggleWear(); onClose(); }], ["💰", "Продать", () => setDlg("sell")]].map(([ic, lb, fn]) => (
+              <button key={lb} onClick={fn} className="flex flex-col items-center justify-center gap-0.5 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 transition-all text-slate-100">
+                <span className="text-lg leading-none">{ic}</span><span className="text-xs font-semibold">{lb}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {dlg === "sell" && <SellNftDialog gift={g} accent={accent} onClose={() => setDlg(null)} onConfirm={(cur, price) => { setDlg(null); onSell && onSell(cur, price); onClose(); }} />}
+        {dlg === "transfer" && <TransferNftDialog gift={g} accent={accent} onClose={() => setDlg(null)} onConfirm={(who) => { setDlg(null); onTransfer && onTransfer(who); onClose(); }} />}
         <div className="rounded-2xl bg-slate-800/60 divide-y divide-slate-700/60 text-sm">
           {g.fromName && <div className="flex justify-between px-3 py-2"><span className="text-slate-400">От</span><span className="text-slate-100">{g.anonymous ? "Скрыт" : g.fromName}</span></div>}
           {g.crafted && g.origin === "craft" && <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Происхождение</span><span className="craft-label" style={{ fontSize: 13 }}>Скрафчен</span></div>}
@@ -1748,12 +1882,20 @@ function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accen
             <span>✨</span>Улучшить подарок · ⭐ 25
           </button>
         )}
-        {wearable && isNft && (
-          <button onClick={() => { onToggleWear && onToggleWear(); onClose(); }}
-            className={"w-full mt-3 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors " + (isWorn ? "bg-slate-800 text-slate-200 hover:bg-slate-700" : "text-white")}
-            style={isWorn ? undefined : { background: "linear-gradient(90deg,#f59e0b,#ec4899)" }}>
-            <span>👤</span>{isWorn ? "Снять с профиля" : "Носить в профиле"}
+        {wearable && !isNft && onExchange && exchangeValue(g) > 0 && (
+          <button onClick={() => { if (!confirmEx) { setConfirmEx(true); return; } onExchange(); onClose(); }}
+            className={"w-full mt-3 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors " + (confirmEx ? "text-white bg-emerald-600" : "bg-slate-800 text-slate-100 hover:bg-slate-700")}>
+            {confirmEx ? "Подтвердить: получить ⭐ " + exchangeValue(g) : "Обменять на ⭐ " + exchangeValue(g) + " (комиссия 15%)"}
           </button>
+        )}
+        {market && (
+          market.mine ? (
+            <button onClick={() => { market.onCancel(); onClose(); }} className="w-full mt-3 py-3 rounded-xl text-sm font-semibold bg-slate-800 text-slate-100 hover:bg-slate-700">Снять с продажи</button>
+          ) : (
+            <button disabled={!market.canAfford} onClick={() => { market.onBuy(); onClose(); }} className="w-full mt-3 py-3 rounded-xl text-sm font-semibold text-white disabled:opacity-40" style={{ background: "linear-gradient(90deg,#f59e0b,#ec4899)" }}>
+              {market.canAfford ? "Купить за " + market.priceLabel : "Не хватает · " + market.priceLabel}
+            </button>
+          )
         )}
         {pinnable && (
           <button
@@ -1780,7 +1922,8 @@ function GiftCardWithDetail({ gift, id, size, className, pinnable, isPinned, onT
       </button>
       {open && ReactDOM.createPortal(
         <GiftDetailModal gift={gift} onClose={() => setOpen(false)} pinnable={pinnable && (GiftActions.isAdmin || !!(gift && gift.crafted))} isPinned={isPinned} onTogglePin={() => { onTogglePin && onTogglePin(id); }} accent={accent}
-          wearable={wearable && !!(gift && gift.crafted)} isWorn={isWorn} onToggleWear={() => { onToggleWear && onToggleWear(id); }}
+          wearable={!!wearable} isWorn={isWorn} onToggleWear={() => { onToggleWear && onToggleWear(id); }}
+          onExchange={() => GiftActions.exchange && GiftActions.exchange(id)} onTransfer={(who) => GiftActions.transfer && GiftActions.transfer(id, who)} onSell={(cur, price) => GiftActions.list && GiftActions.list(id, cur, price)}
           onUpgrade={pinnable && id && GiftActions.upgrade && gift && gift.crafted && gift.variant === "original" ? () => GiftActions.upgrade(id) : null} />,
         document.body
       )}
@@ -2870,7 +3013,7 @@ function LoginScreen({ countryCode, setCountryCode, phone, setPhone, onContinue,
                 type="text" inputMode="numeric" autoComplete="off"
                 placeholder="12 345 67 89"
                 value={formatPhone(phone)}
-                onChange={(e) => setPhone(digitsOnly(e.target.value).slice(0, 12))}
+                onChange={(e) => setPhone(digitsOnly(e.target.value).slice(0, 14))}
                 onKeyDown={handleKeyDown}
                 className="w-full bg-transparent text-white py-3 outline-none text-base placeholder-slate-600"
               />
@@ -6091,7 +6234,11 @@ function ContactProfileScreen({
   const alreadyStarVerified = !!(info && (info.badgeIds || []).includes("starVerified"));
   const canSecretChat = chat.kind === "personal" && !chat.bot;
   const badgeRows = buildBadgeCapsuleRows(info, customBadges, accent);
-  const gifts = (receivedGifts && receivedGifts[chat.id]) || [];
+  const gifts = chat.remoteId && Array.isArray(chat.gifts)
+    ? chat.gifts.map((g, i) => ({ id: "r" + i, gift: g }))
+    : ((receivedGifts && receivedGifts[chat.id]) || []);
+  const remotePinIds = chat.remoteId && Array.isArray(chat.gifts) ? gifts.slice(0, chat.giftPins || 0).map((e) => e.id) : null;
+  useEffect(() => { if (chat.remoteId && GiftActions.refreshUser) GiftActions.refreshUser(chat.remoteId); }, [chat.id]);
   const mediaImages = (chatMessages || []).filter((m) => m.type === "image" && !m.deleted);
   const mediaFiles = (chatMessages || []).filter((m) => m.type === "file" && !m.deleted);
 
@@ -6256,7 +6403,7 @@ function ContactProfileScreen({
 
         {!chat.deleted && profileTab === "gifts" && gifts.length > 0 && (
           <div className="mx-4 mb-4">
-            <GiftShowcaseGrid gifts={gifts} />
+            <GiftShowcaseGrid gifts={gifts} pinnedIds={remotePinIds} />
           </div>
         )}
 
@@ -8355,6 +8502,13 @@ function App() {
     return e && e.gift && e.gift.crafted && e.gift.variant ? e.gift : null;
   })();
   const wornRaw = wornGift ? JSON.stringify(wornGift) : "";
+  // My showcase, published to the server so other people see my gifts / NFTs in my profile (pinned ones first).
+  const giftsRaw = (() => {
+    const list = ((receivedGifts && receivedGifts.me) || []).filter((e) => e && e.gift);
+    const pins = pinnedGiftIds.map((id) => list.find((e) => e.id === id)).filter(Boolean);
+    const rest = list.filter((e) => !pinnedGiftIds.includes(e.id));
+    return JSON.stringify({ pins: pins.length, list: [...pins, ...rest].slice(0, 60).map((e) => e.gift) });
+  })();
   const giftsValue = ((receivedGifts && receivedGifts.me) || []).reduce((n, e) => n + (Number(e.gift && e.gift.price) || 0), 0);
   const ratingPoints = Math.floor((starsSpent || 0) + giftsValue);
   const ratingRows = [["Потрачено ⭐", Math.floor(starsSpent || 0).toLocaleString("ru-RU")], ["Ценность полученных подарков", giftsValue.toLocaleString("ru-RU")], ["Подарков получено", String(((receivedGifts && receivedGifts.me) || []).length)]];
@@ -8524,6 +8678,7 @@ function App() {
       created: u.created || 0, avatarV: u.avatarV || 0, seenUpd: u.upd || {},
     };
     if (u.avatar !== undefined) f.avatar = u.avatar || "";
+    if (Array.isArray(u.gifts)) { f.gifts = u.gifts; f.giftPins = u.giftPins || 0; }
     return f;
   }
   function mergeMarkBadges(marks) {
@@ -8674,16 +8829,16 @@ function App() {
       if (!g) return;
       if (g.kind === "stars") {
         const d = Number(g.amount) || 0;
-        if (d > 0) { logStars("Выдано администратором", d); showToast("⭐ Вам выдали " + d + " Stars"); }
+        if (d > 0) { logStars(g.label || "Выдано администратором", d); showToast(g.note || ("⭐ Вам выдали " + d + " Stars")); }
         else if (d < 0) { const take = Math.min(starsBalance, -d); if (take > 0) logStars("Списано администратором", -take); showToast("⭐ Администратор забрал " + take + " Stars"); }
       } else if (g.kind === "gram") {
         const d = Number(g.amount) || 0;
         setGramBalance((b) => Math.max(0, Math.round((b + d) * 100) / 100));
-        showToast(d > 0 ? "💎 Вам выдали " + formatGramShort(d) + " GRAM" : "💎 Администратор забрал " + formatGramShort(-d) + " GRAM");
+        showToast(d > 0 ? (g.note || ("💎 Вам выдали " + formatGramShort(d) + " GRAM")) : "💎 Администратор забрал " + formatGramShort(-d) + " GRAM");
       } else if (g.kind === "gift" && g.gift && giftAllowed(g.gift)) {
-        const gf = normalizeGift(g.gift); gf.fromName = "NovaGram";
+        const gf = normalizeGift(g.gift); gf.fromName = g.fromName || "NovaGram";
         addReceivedGift("me", gf);
-        showToast("🎁 Вам выдали подарок «" + gf.name + "»" + (gf.crafted ? " (NFT)" : ""));
+        showToast(g.note || ("🎁 Вам выдали подарок «" + gf.name + "»" + (gf.crafted ? " (NFT)" : "")));
       } else if (g.kind === "gift_take") {
         const mine = receivedGifts.me || [];
         const hit = mine.find((e) => e.gift && e.gift.id === g.giftId && !!e.gift.crafted === !!g.nft && (!g.variant || e.gift.variant === g.variant));
@@ -8796,16 +8951,17 @@ function App() {
   useEffect(() => {
     if (!serverUrl || !netSession) return;
     const tm = setTimeout(() => {
-      const payload = { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio, badge: serializeFirstBadge(badgesByChat.me, customBadges, accent), extras: profile.extraUsernames || [], card: { design: walletDesign, emojis: walletEmojis, gram: gramBalance }, worn: wornRaw, rating: ratingPoints };
+      const payload = { token: netSession.token, name: profile.name, username: profile.username, bio: profile.bio, badge: serializeFirstBadge(badgesByChat.me, customBadges, accent), extras: profile.extraUsernames || [], card: { design: walletDesign, emojis: walletEmojis, gram: gramBalance }, worn: wornRaw, rating: ratingPoints, gifts: giftsRaw };
       if (avatarThumb !== null) payload.avatar = avatarThumb;
       const ok = getOwnerKey(); if (ok) payload.ownerKey = ok;
       netApi(serverUrl, "/api/profile", payload).then((r) => {
+        if (r && r.error === "bad token") { showToast("Сессия устарела (сменился ключ сервера) — войди заново"); setNetSession(null); setPhone(""); setScreen("login"); return; }
         if (r && r.error) showToast(r.error);
         if (r && r.isOwner !== undefined) setNetSession((ns) => (ns && !!ns.isOwner !== !!r.isOwner ? { ...ns, isOwner: !!r.isOwner } : ns));
       }).catch(() => {});
     }, 900);
     return () => clearTimeout(tm);
-  }, [profile.name, profile.username, profile.bio, profile.extraUsernames, badgesByChat.me, customBadges, walletDesign, walletEmojis, gramBalance, wornRaw, ratingPoints, avatarThumb, ownerKeySaved, serverUrl, netSession && netSession.token]);
+  }, [profile.name, profile.username, profile.bio, profile.extraUsernames, badgesByChat.me, customBadges, walletDesign, walletEmojis, gramBalance, wornRaw, ratingPoints, giftsRaw, avatarThumb, ownerKeySaved, serverUrl, netSession && netSession.token]);
 
   /* ---- owner tools: real users directory, marks, bans, global search ---- */
   async function loadNetUsers() {
@@ -9133,6 +9289,75 @@ function App() {
     setUpgradeShow(res);
   }
   GiftActions.upgrade = handleUpgradeGift;
+
+  function removeMyGift(entryId) {
+    setReceivedGifts((prev) => ({ ...prev, me: (prev.me || []).filter((e) => e.id !== entryId) }));
+    setPinnedGiftIds((prev) => prev.filter((x) => x !== entryId));
+    setWornNftId((w) => (w === entryId ? null : w));
+  }
+  function handleExchangeGift(entryId) {
+    const e = (receivedGifts.me || []).find((x) => x.id === entryId);
+    if (!e || !e.gift || e.gift.crafted) return;
+    const v = exchangeValue(e.gift);
+    if (v <= 0) return;
+    removeMyGift(entryId);
+    logStars("Обмен подарка «" + e.gift.name + "» (−15%)", v);
+    showToast("⭐ +" + v + " за подарок «" + e.gift.name + "»");
+  }
+  async function handleTransferNft(entryId, who) {
+    const e = (receivedGifts.me || []).find((x) => x.id === entryId);
+    if (!e || !e.gift || !e.gift.crafted || !who) return;
+    if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return; }
+    if (starsBalance < NFT_TRANSFER_FEE) { showToast("Не хватает ⭐ — комиссия за передачу " + NFT_TRANSFER_FEE); return; }
+    try {
+      const r = await netApi(serverUrl, "/api/transfer", { token: netSession.token, to: who.remoteId, gift: JSON.stringify(e.gift) });
+      if (r && r.error) { showToast(r.error); return; }
+      removeMyGift(entryId);
+      logStars("Передача NFT «" + e.gift.name + " #" + e.gift.num + "»", -NFT_TRANSFER_FEE);
+      showToast("NFT передан: " + who.name);
+    } catch (err) { showToast("Нет связи с сервером"); }
+  }
+  async function handleListNft(entryId, cur, price) {
+    const e = (receivedGifts.me || []).find((x) => x.id === entryId);
+    if (!e || !e.gift || !e.gift.crafted) return;
+    if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return; }
+    try {
+      const r = await netApi(serverUrl, "/api/market/list", { token: netSession.token, gift: JSON.stringify(e.gift), cur, price });
+      if (r && r.error) { showToast(r.error); return; }
+      removeMyGift(entryId);
+      showToast("NFT выставлен на маркет за " + (cur === "stars" ? "⭐ " + price : formatGramShort(price) + " GRAM"));
+    } catch (err) { showToast("Нет связи с сервером"); }
+  }
+  async function handleMarketLoad() {
+    if (!serverUrl || !netSession) return [];
+    const r = await fetch(serverUrl + "/api/market?token=" + encodeURIComponent(netSession.token)).then((x) => x.json());
+    return (r && r.items) || [];
+  }
+  async function handleMarketBuy(item) {
+    if (!serverUrl || !netSession) return;
+    const have = item.cur === "stars" ? starsBalance : gramBalance;
+    if (have < item.price) { showToast("Не хватает " + (item.cur === "stars" ? "⭐" : "GRAM")); return; }
+    try {
+      const r = await netApi(serverUrl, "/api/market/buy", { token: netSession.token, id: item.id });
+      if (r && r.error) { showToast(r.error); return; }
+      if (item.cur === "stars") logStars("Покупка NFT «" + item.gift.name + " #" + item.gift.num + "»", -item.price);
+      else setGramBalance((b) => Math.max(0, Math.round((b - item.price) * 100) / 100));
+      showToast("Покупка выполнена, NFT скоро появится в профиле");
+    } catch (err) { showToast("Нет связи с сервером"); }
+  }
+  async function handleMarketCancel(item) {
+    if (!serverUrl || !netSession) return;
+    try {
+      const r = await netApi(serverUrl, "/api/market/cancel", { token: netSession.token, id: item.id });
+      if (r && r.error) showToast(r.error);
+    } catch (err) { showToast("Нет связи с сервером"); }
+  }
+  GiftActions.exchange = handleExchangeGift;
+  GiftActions.transfer = handleTransferNft;
+  GiftActions.list = handleListNft;
+  GiftActions.chats = () => chats;
+  GiftActions.refreshUser = refreshRemote;
+  GiftActions.find = serverUrl && netSession ? handleGlobalSearch : null;
 
   function handleTogglePin(id) {
     const entry = ((receivedGifts && receivedGifts.me) || []).find((e) => e.id === id);
@@ -9625,7 +9850,8 @@ function App() {
       {screen === "gifts" && (
         <GiftShopScreen accent={accent} chats={chats} starsBalance={starsBalance} receivedGifts={receivedGifts}
           onSend={handleSendGift} onUpgrade={handleUpgradeGift} onBack={() => setScreen("settings")}
-          dailyInfo={dailyInfo} onFind={serverUrl && netSession ? handleGlobalSearch : null} onAddFound={(u) => applyRemoteUser(u, { create: true, preview: "Чат создан" })} />
+          dailyInfo={dailyInfo} onFind={serverUrl && netSession ? handleGlobalSearch : null} onAddFound={(u) => applyRemoteUser(u, { create: true, preview: "Чат создан" })}
+          gramBalance={gramBalance} onMarketLoad={handleMarketLoad} onMarketBuy={handleMarketBuy} onMarketCancel={handleMarketCancel} />
       )}
 
       {screen === "premium" && (

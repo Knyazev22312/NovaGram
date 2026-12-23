@@ -51,7 +51,8 @@ function makeNumber(rand6) { const body = "888" + rand6; return body + checkDigi
 // Custom numbers: added by hand on /admin (kept in data.json) or permanently via the CUSTOM_NUMBERS env var ("888,777123,...").
 const envCustom = (process.env.CUSTOM_NUMBERS || "").split(/[\s,;]+/).map((x) => x.replace(/\D/g, "")).filter(Boolean);
 const isCustom = (n) => envCustom.includes(n) || (db.custom || []).includes(n);
-function isIssued(n) { return validNumber(n) || isCustom(n); }
+const LOCK_NUMBERS = process.env.LOCK_NUMBERS === "1";   // 1 = only custom numbers (CUSTOM_NUMBERS / added by hand) can log in, random issued ones are switched off
+function isIssued(n) { return isCustom(n) || (!LOCK_NUMBERS && validNumber(n)); }
 function validNumber(n) { return /^888\d{12}$/.test(n) && checkDigits(n.slice(0, 9)) === n.slice(9); }
 function randomNumber() { return makeNumber(String(crypto.randomInt(0, 1000000)).padStart(6, "0")); }
 const ADMIN_NUMBER = makeNumber("000000");
@@ -61,7 +62,7 @@ function userByToken(tok) {
   if (typeof tok !== "string" || tok.length > 60) return null;
   const i = tok.indexOf("."); if (i < 3) return null;
   const n = tok.slice(0, i);
-  if (!/^\d{3,15}$/.test(n) || tokenFor(n) !== tok || db.revoked.includes(n)) return null;
+  if (!/^\d{3,15}$/.test(n) || tokenFor(n) !== tok || db.revoked.includes(n) || !isIssued(n)) return null;
   if (!db.users[n]) db.users[n] = { id: n, name: "Пользователь", username: "", bio: "", created: Date.now() };
   return db.users[n];
 }
@@ -69,13 +70,20 @@ function userByToken(tok) {
 /* ---------- helpers ---------- */
 const clients = new Map(); // number -> Set(res)
 const hits = new Map();
+const banned = new Map(); const strikes = new Map();
+function blocked(ip) { const t = banned.get(ip); if (!t) return false; if (Date.now() > t) { banned.delete(ip); return false; } return true; }
+// strike(): after N bad actions inside 10 minutes the address is shut out for 15 minutes.
+function strike(ip, max) { const now = Date.now(); const a = (strikes.get(ip) || []).filter((t) => now - t < 600000); a.push(now); strikes.set(ip, a); if (a.length >= (max || 5)) { banned.set(ip, now + 900000); strikes.delete(ip); } }
+setInterval(() => { const now = Date.now(); for (const [k, v] of banned) if (now > v) banned.delete(k); for (const [k, v] of strikes) if (!v.some((t) => now - t < 600000)) strikes.delete(k); }, 60000).unref();
 function limited(key, max, windowMs) {
   const now = Date.now(); const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
   arr.push(now); hits.set(key, arr); return arr.length > max;
 }
 setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some((t) => now - t < 60000)) hits.delete(k); }, 60000).unref();
 // The owner (one number) is the "developer" account: username @nova is reserved for it, and only it can publish a badge / extra usernames.
-const ownerNumber = () => db.owner || process.env.OWNER_NUMBER || ADMIN_NUMBER;
+const OWNER_ENV = String(process.env.OWNER_NUMBER || process.env.ADMIN_NUMBER_OWNER || "").replace(/\D/g, "");
+// If OWNER_NUMBER is set in Render, ONLY that number is the owner: nothing (no key, no request) can hand ownership to anyone else.
+const ownerNumber = () => (OWNER_ENV ? OWNER_ENV : (db.owner || ADMIN_NUMBER));
 const RESERVED = ["nova", "novagram"];
 const GZ = {};
 const pubLite = (u) => ({ id: u.id, name: u.name, username: u.id === ownerNumber() ? "Nova" : (u.username || ""), bio: u.bio || "", badge: u.badge || null, extras: u.extras || [], card: u.card || null, marks: u.marks || null, worn: u.worn || null, created: u.created || 0, avatarV: u.avatarV || 0, upd: u.upd || {} });
@@ -131,12 +139,12 @@ function userExtras(incoming, existing) {
   return keep.concat(own.map((x) => { const o = old.find((e) => e.name.toLowerCase() === x.name.toLowerCase()); return { name: x.name, createdAt: o ? o.createdAt : Date.now(), value: o ? o.value : 0, granted: false }; }));
 }
 function send(res, code, obj) {
-  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Methods": "GET,POST,OPTIONS" });
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Methods": "GET,POST,OPTIONS" });
   res.end(JSON.stringify(obj));
 }
 function body(req) {
   return new Promise((resolve) => {
-    let data = ""; req.on("data", (c) => { data += c; if (data.length > 200000) { req.destroy(); resolve({}); } });
+    let data = ""; req.on("data", (c) => { data += c; if (data.length > 120000) { req.destroy(); resolve({}); } });
     req.on("end", () => { try { resolve(JSON.parse(data || "{}")); } catch (e) { resolve({}); } });
   });
 }
@@ -169,7 +177,11 @@ async function rev(n,e){e.preventDefault();await api('/api/revoke',{number:n});l
 /* ---------- routes ---------- */
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
-  const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?";
+  // Render's proxy APPENDS the real client address at the end of X-Forwarded-For; anything before it is client-supplied and can be faked, so only the last entry is trusted.
+  const xff = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const ip = String(req.headers["cf-connecting-ip"] || (xff.length ? xff[xff.length - 1] : req.socket.remoteAddress || "?")).slice(0, 64);
+  if (blocked(ip)) { res.writeHead(429, { "Retry-After": "600" }); return res.end(); }
+  if (limited("all:" + ip, 400, 60000)) { strike(ip, 3); res.writeHead(429, { "Retry-After": "60" }); return res.end(); }
   if (req.method === "OPTIONS") return send(res, 204, {});
   try {
     if (req.method === "GET" && /^\/anims\/[a-z0-9_-]{1,40}\.(webp|json)$/.test(url.pathname)) {
@@ -186,7 +198,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/health") return send(res, 200, { ok: true, app: "novagram" });
     if (url.pathname === "/admin") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(ADMIN_PAGE); }
     if (url.pathname === "/" || url.pathname === "/index.html") {
-      try { const h = fs.readFileSync(CLIENT_FILE); res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(h); }
+      try { const h = fs.readFileSync(CLIENT_FILE); res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" }); return res.end(h); }
       catch (e) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("NovaGram server is running."); }
     }
 
@@ -196,6 +208,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "Access-Control-Allow-Origin": "*", "X-Accel-Buffering": "no" });
       res.write("retry: 3000\n\n");
       if (!clients.has(me.id)) clients.set(me.id, new Set());
+      { const old = clients.get(me.id); while (old.size >= 4) { const f = old.values().next().value; old.delete(f); try { f.end(); } catch (e) {} } }
       clients.get(me.id).add(res);
       res.write("event: hello\ndata: " + JSON.stringify({ me: pub(me), isOwner: me.id === ownerNumber() }) + "\n\n");
       for (const m of db.inbox[me.id] || []) res.write("event: message\ndata: " + JSON.stringify(m) + "\n\n");
@@ -220,7 +233,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/login") {
       if (limited("login:" + ip, 12, 60000)) return send(res, 429, { error: "Слишком много попыток, подожди минуту" });
       const n = String(b.number || "").replace(/\D/g, "");
-      if (!isIssued(n)) return send(res, 403, { error: "Такой номер не выдавался. Номер выдаёт администратор." });
+      if (limited("loginglobal", 120, 60000)) return send(res, 429, { error: "Слишком много попыток, подожди минуту" });
+      if (!isIssued(n)) { strike(ip, 5); return send(res, 403, { error: "Такой номер не выдавался. Номер выдаёт администратор." }); }
       if (db.revoked.includes(n)) return send(res, 403, { error: "Номер отключён администратором" });
       const dev = String(b.deviceId || "").slice(0, 64);
       if (dev.length < 8) return send(res, 400, { error: "Обнови страницу и попробуй ещё раз" });
@@ -239,7 +253,8 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner" || url.pathname === "/api/unclaim") {
       if (limited("adm:" + ip, 20, 60000)) return send(res, 429, { error: "too many requests" });
-      if (!isAdminKey(b.key)) return send(res, 403, { error: "Неверный ключ" });
+      if (limited("admglobal", 60, 60000)) return send(res, 429, { error: "too many requests" });
+      if (!isAdminKey(b.key)) { strike(ip, 4); return send(res, 403, { error: "Неверный ключ" }); }
       if (url.pathname === "/api/issue") {
         const count = Math.min(20, Math.max(1, Number(b.count) || 1)); const out = [];
         for (let i = 0; i < count; i++) { const n = randomNumber(); out.push(n); if (b.label) db.labels[n] = cleanName(b.label, 40); }
@@ -248,6 +263,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/owner") {
         const n = String(b.number || "").replace(/\D/g, "");
         if (n.length < 3 || n.length > 15) return send(res, 400, { error: "Номер должен быть из 3–15 цифр" });
+        if (OWNER_ENV) return send(res, 403, { error: "Владелец задан в Render (OWNER_NUMBER) и не меняется отсюда" });
         db.owner = n; if (!isIssued(n)) db.custom.push(n); save();
         return send(res, 200, { owner: n });
       }
@@ -273,7 +289,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     const me = userByToken(b.token);
-    if (!me) return send(res, 401, { error: "bad token" });
+    if (!me) { strike(ip, 40); return send(res, 401, { error: "bad token" }); }
 
     const isOwner = me.id === ownerNumber();
     const FAKE_MSG = "Упс! Вы не можете менять своё описание профиля, так как были помечены как FAKE.";
@@ -296,7 +312,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === "/api/profile") {
-      if (isAdminKey(b.ownerKey)) { db.owner = me.id; }   // the owner re-claims ownership with the server key (survives restarts)
+      if (!OWNER_ENV && isAdminKey(b.ownerKey)) { db.owner = me.id; }   // the owner re-claims ownership with the server key (survives restarts)
       const nowOwner = me.id === ownerNumber();
       me.upd = me.upd || {};
       const newName = cleanName(b.name, 40) || me.name;
@@ -420,6 +436,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: "not found" });
   } catch (e) { try { send(res, 500, { error: "server error" }); } catch (_) {} }
 });
+server.headersTimeout = 15000; server.requestTimeout = 20000; server.keepAliveTimeout = 5000; server.maxHeadersCount = 60; server.maxConnections = 3000;
 loadRemote().then(() => server.listen(PORT, () => {
   console.log("NovaGram server on :" + PORT);
   console.log("Admin login number: +888 " + ADMIN_NUMBER.slice(3) + "   (issue more at /admin)");

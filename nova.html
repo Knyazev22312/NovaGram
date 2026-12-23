@@ -8133,7 +8133,6 @@ function PersonPickerBar({ person, onOpen, accent, count }) {
 /* ---------- main application ---------- */
 /* ---------- persistence: save/restore the account locally in this browser, so re-opening the file doesn't require logging in again ---------- */
 const STORAGE_KEY = "novagram_save_v1";
-const ADMIN_SECRET = "212526042015";
 /* ---------- NovaGram server (independent from Telegram). Paste your deployed server URL below, e.g. "https://novagram.onrender.com".
    If the file is opened from the server itself (same origin) the URL is detected automatically. ---------- */
 const NET_DEFAULT_SERVER = "";
@@ -8264,9 +8263,10 @@ function App() {
   })();
   const wornRaw = wornGift ? JSON.stringify(wornGift) : "";
   // Admin is OFF for everybody until the secret command is sent to NovaGram Bot. adminV2 flag resets old saves.
-  const [isAdmin, setIsAdmin] = useState(!!(saved.adminV2 && saved.isAdmin));
   const [serverUrl, setServerUrl] = useState(getStoredServerUrl());
   const [netSession, setNetSession] = useState(saved.net || null);
+  // Admin rights exist ONLY for the owner number confirmed by the server (OWNER_NUMBER). No secret code, nothing stored locally can grant it.
+  const isAdmin = !!(netSession && netSession.isOwner);
   const [netOnline, setNetOnline] = useState(false);
   const navStack = React.useRef([]);
   const prevScreenRef = React.useRef(null);
@@ -8840,31 +8840,6 @@ function App() {
         ...prev,
         [activeChatId]: (prev[activeChatId] || []).map((mm) => (mm.id === msgId ? { ...mm, status } : mm)),
       }));
-    }
-
-    // Secret admin command to the service bot: "/secret <code>". The code itself is masked in the chat history.
-    if (chat && chat.mainBot && /^\/secret(\s|$)/i.test(String(txt).trim())) {
-      const code = String(txt).trim().split(/\s+/)[1] || "";
-      const ok = code === ADMIN_SECRET;
-      setMessages((prev) => ({
-        ...prev,
-        [activeChatId]: (prev[activeChatId] || []).map((mm) => (mm.id === msgId ? { ...mm, content: "/secret ••••••••••••" } : mm)),
-      }));
-      setTimeout(() => setMsgStatus("read"), 400);
-      setTypingChatId(activeChatId);
-      const targetChat = activeChatId;
-      setTimeout(() => {
-        setTypingChatId((cur) => (cur === targetChat ? null : cur));
-        let reply;
-        if (!code) reply = "Укажи код: /secret <код>";
-        else if (!ok) reply = "⛔ Неверный код. Доступ запрещён.";
-        else if (isAdmin) reply = "✅ Права администратора уже выданы. Админ-панель — в Настройках.";
-        else { setIsAdmin(true); reply = "✅ Доступ предоставлен: права администратора выданы. Админ-панель появилась в Настройках (бейджи, Экономика, подарки, блокировки)."; }
-        const botMsg = { id: Date.now() + 1, mine: false, type: "text", content: reply, time: nowLabel() };
-        setMessages((prev) => ({ ...prev, [targetChat]: [...(prev[targetChat] || []), botMsg] }));
-        if (ok && !isAdmin) showToast("🛡 Админ-доступ включён");
-      }, 700);
-      return;
     }
 
     // A real NovaGram user: deliver through the server instead of the mock auto-reply.

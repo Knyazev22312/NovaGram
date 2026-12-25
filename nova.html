@@ -117,6 +117,18 @@
   .animate-aurora-b { animation: auroraDriftB 11s ease-in-out infinite; }
   .animate-pulse-glow { animation: pulseGlow 2.4s ease-in-out infinite; }
   .animate-toast-in { animation: toastIn 0.25s ease-out; }
+.hr-svg{width:100%;height:100%;display:block;overflow:visible}
+.hr-on .hr-beat{transform-origin:100px 100px;animation:hrBeat 4.6s ease-in-out infinite}
+.hr-on .hr-ribbon{transform-origin:100px 108px;animation:hrRib 4.6s ease-in-out infinite}
+.hr-on .hr-bow{animation:hrBowFade 4.6s ease-in-out infinite}
+.hr-on .hr-bowin{transform-origin:0 0;animation:hrBowPop 4.6s ease-in-out infinite}
+.hr-on .hr-sp{opacity:0;animation:hrSp 4.6s ease-in-out infinite}
+.hr-on .h2{animation-delay:.2s}.hr-on .h3{animation-delay:.35s}
+@keyframes hrBeat{0%,100%{transform:scale(1)}8%{transform:scale(1.07)}16%{transform:scale(1)}24%{transform:scale(1.09)}34%{transform:scale(1)}60%{transform:scale(1.06)}68%{transform:scale(1)}76%{transform:scale(1.08)}86%{transform:scale(1)}}
+@keyframes hrRib{0%,22%{transform:rotate(-4deg) scaleX(1)}32%{transform:rotate(-4deg) scaleX(.45)}40%{transform:rotate(-4deg) scaleX(1.04)}48%{transform:rotate(-4deg) scaleX(.45)}58%{transform:rotate(-4deg) scaleX(1)}70%,100%{transform:rotate(-4deg) scaleX(1)}}
+@keyframes hrBowFade{0%,52%{opacity:0}60%,84%{opacity:1}92%,100%{opacity:0}}
+@keyframes hrBowPop{0%,56%{transform:scale(.3) rotate(-20deg)}64%{transform:scale(1.15) rotate(4deg)}70%,100%{transform:scale(1) rotate(0)}}
+@keyframes hrSp{0%,58%{opacity:0;transform:scale(.2)}66%{opacity:1;transform:scale(1.4)}78%,100%{opacity:0;transform:scale(.2)}}
 .ab-svg{width:100%;height:100%;display:block;overflow:visible}
 .ab-svg *{transform-box:view-box}
 .ab-on .ab-bob{animation:abBob 3.5s ease-in-out infinite}
@@ -1246,7 +1258,7 @@ function mintTrophyNft(variant, num, opts) {
   return inst;
 }
 // Looping gift animations: sprite sheets served from /anims/<id>.webp (n frames in a row, played forward and back).
-const GIFT_ANIMS = {"teddy": {"n": 68, "dur": 5.67}, "heart": {"n": 56, "dur": 4.67}, "box": {"n": 60, "dur": 5.0}, "rose": {"n": 104, "dur": 8.67}, "bouquet": {"n": 64, "dur": 5.33}};
+const GIFT_ANIMS = {"teddy": {"n": 68, "dur": 5.67}, "box": {"n": 60, "dur": 5.0}, "rose": {"n": 104, "dur": 8.67}, "bouquet": {"n": 64, "dur": 5.33}};
 const ANIM_STATE = {};
 const ANIM_WAIT = {};
 function animBase() {
@@ -1370,12 +1382,55 @@ function AngelBear({ style, animated }) {
   return <div className={animated ? "ab-on" : ""} style={{ aspectRatio: "1 / 1", filter: "drop-shadow(0 6px 10px rgba(0,0,0,.35))", ...style }} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+const HEART_SVG = `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" class="hr-svg" aria-hidden="true">
+<defs>
+<linearGradient id="hrBody" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff72cb"/><stop offset=".5" stop-color="#ea30a6"/><stop offset="1" stop-color="#b81578"/></linearGradient>
+<linearGradient id="hrGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6a8"/><stop offset=".45" stop-color="#ffd92e"/><stop offset="1" stop-color="#e0a210"/></linearGradient>
+<radialGradient id="hrShine" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<clipPath id="hrClip"><path id="hrP" d="M100,176 C36,130 12,98 12,66 C12,40 33,22 57,22 C76,22 92,32 100,48 C108,32 124,22 143,22 C167,22 188,40 188,66 C188,98 164,130 100,176Z"/></clipPath>
+<path id="hrSpH" d="M0,-6 Q1,-1 6,0 Q1,1 0,6 Q-1,1 -6,0 Q-1,-1 0,-6Z"/>
+<path id="hrBowL" d="M0,0 C-10,-22 -34,-26 -40,-12 C-46,2 -26,14 0,0Z"/>
+</defs>
+<g class="hr-beat">
+ <ellipse cx="100" cy="186" rx="44" ry="6" fill="#000" opacity=".18" class="hr-shadow"/>
+ <use href="#hrP" fill="url(#hrBody)" stroke="#b01577" stroke-width="2"/>
+ <g clip-path="url(#hrClip)">
+  <ellipse cx="62" cy="48" rx="26" ry="15" fill="url(#hrShine)" transform="rotate(-24 62 48)"/>
+  <ellipse cx="138" cy="48" rx="20" ry="11" fill="url(#hrShine)" opacity=".55" transform="rotate(24 138 48)"/>
+  <path d="M100,176 C140,140 168,112 176,84 C150,120 122,150 100,176Z" fill="#8a0f5c" opacity=".28"/>
+ </g>
+ <g class="hr-ribbon">
+  <path d="M6,92 Q100,128 194,92 L190,120 Q100,156 10,120Z" fill="url(#hrGold)" stroke="#c98a0a" stroke-width="1.6"/>
+  <path d="M12,100 Q100,134 188,100" fill="none" stroke="#fffbd0" stroke-width="3" opacity=".7" stroke-linecap="round"/>
+ </g>
+ <g class="hr-bow" transform="translate(66 112)">
+  <g class="hr-bowin">
+   <path d="M-6,8 L-26,44 L-12,40 L-8,54 L6,16Z" fill="url(#hrGold)" stroke="#c98a0a" stroke-width="1.4" stroke-linejoin="round"/>
+   <path d="M6,8 L22,40 L10,38 L10,52 L-4,16Z" fill="url(#hrGold)" stroke="#c98a0a" stroke-width="1.4" stroke-linejoin="round"/>
+   <use href="#hrBowL" fill="url(#hrGold)" stroke="#c98a0a" stroke-width="1.6"/>
+   <use href="#hrBowL" fill="url(#hrGold)" stroke="#c98a0a" stroke-width="1.6" transform="scale(-1 1)"/>
+   <path d="M-24,-10 C-26,-4 -16,2 -6,0 M24,-10 C26,-4 16,2 6,0" fill="none" stroke="#fffbd0" stroke-width="2" opacity=".6" stroke-linecap="round"/>
+   <ellipse cx="0" cy="0" rx="9" ry="10" fill="url(#hrGold)" stroke="#c98a0a" stroke-width="1.6"/>
+   <ellipse cx="-2" cy="-3" rx="3" ry="3.5" fill="#fff" opacity=".6"/>
+  </g>
+ </g>
+ <g fill="#fff6c0">
+  <use class="hr-sp h1" href="#hrSpH" x="28" y="30"/><use class="hr-sp h2" href="#hrSpH" x="176" y="40"/><use class="hr-sp h3" href="#hrSpH" x="168" y="150"/>
+ </g>
+</g>
+</svg>`;
+let HEART_UID = 0;
+function HeartGift({ style, animated }) {
+  const html = useMemo(() => { const u = ++HEART_UID; return HEART_SVG.replace(/(id="|url\(#|href="#)(hr\w+)/g, (m, a, b) => a + b + "_" + u); }, []);
+  return <div className={animated ? "hr-on" : ""} style={{ aspectRatio: "1 / 1", filter: "drop-shadow(0 6px 10px rgba(0,0,0,.3))", ...style }} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
 const NFT_CACHE = {};
 function loadNftData(variant) {
-  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + "/anims/trophy_" + variant + ".json").then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
+  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
   return NFT_CACHE[variant];
 }
-function NftAnim({ variant, style, fallback, animated }) {
+function NftAnim({ variant, style, fallback, animated, still }) {
   const ref = useRef(null);
   const [failed, setFailed] = useState(!window.lottie);
   useEffect(() => {
@@ -1386,7 +1441,7 @@ function NftAnim({ variant, style, fallback, animated }) {
       // Only the big detail view plays (canvas, cheap); every small card is a single still frame, so lists/profile stay smooth.
       anim = window.lottie.loadAnimation({ container: ref.current, renderer: animated ? "canvas" : "svg", loop: true, autoplay: !!animated, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: animated ? { preserveAspectRatio: "xMidYMid meet", clearCanvas: true, progressiveLoad: true } : { preserveAspectRatio: "xMidYMid meet" } });
       try { anim.setSubframe(false); } catch (e) {}
-      if (!animated) { try { anim.goToAndStop(Math.floor((anim.totalFrames || 60) * 0.35), true); } catch (e) {} }
+      if (!animated) { try { anim.goToAndStop(Math.floor((anim.totalFrames || 60) * (still || 0.35)), true); } catch (e) {} }
     }).catch(() => { NFT_CACHE[variant] = null; if (!dead) setFailed(true); });
     return () => { dead = true; try { anim && anim.destroy(); } catch (e) {} };
   }, [variant, !!animated]);
@@ -1528,7 +1583,12 @@ function GiftArt({ gift, size, tag, preview, animate }) {
           <NftAnim variant={g.variant} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
             fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : tiny ? 26 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
         ) : g.id === "angel" ? (
-          <AngelBear animated={!tiny} style={{ width: big ? "84%" : "80%", marginBottom: big ? "9%" : 0 }} />
+          tiny ? <AngelBear style={{ width: "80%" }} /> : (
+            <NftAnim variant="angel" animated={big} still={0.98} style={{ width: big ? "88%" : "86%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
+              fallback={<AngelBear animated={big} style={{ width: big ? "84%" : "80%", marginBottom: big ? "9%" : 0 }} />} />
+          )
+        ) : g.id === "heart" ? (
+          <HeartGift animated={!tiny} style={{ width: big ? "74%" : "72%", marginBottom: big ? "9%" : 0 }} />
         ) : GIFT_ANIMS[g.id] && animReady ? (
           <GiftSprite id={g.id} style={{ width: big ? "80%" : "76%", marginBottom: big ? "9%" : 0 }} />
         ) : (

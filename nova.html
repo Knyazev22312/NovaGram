@@ -2,8 +2,15 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
+<script>
+  // no pinch / double-tap zoom anywhere
+  ["gesturestart","gesturechange","gestureend"].forEach(function(e){document.addEventListener(e,function(ev){ev.preventDefault();},{passive:false});});
+  document.addEventListener("touchmove",function(ev){if(ev.touches&&ev.touches.length>1)ev.preventDefault();},{passive:false});
+  var __lt=0;document.addEventListener("touchend",function(ev){var n=Date.now();if(n-__lt<300&&!/INPUT|TEXTAREA/.test((ev.target||{}).tagName||""))ev.preventDefault();__lt=n;},{passive:false});
+  document.addEventListener("wheel",function(ev){if(ev.ctrlKey)ev.preventDefault();},{passive:false});
+</script>
 <title>NovaGram — мессенджер</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -11,6 +18,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Poppins:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&family=Comfortaa:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
   html, body { 
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
     margin: 0; 
     height: 100%; 
     background: #020617; 
@@ -1519,16 +1528,16 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
         )}
         <p className="text-xs text-slate-500 uppercase tracking-wide mt-4 mb-2">Кому отправить</p>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Контакт, @username или номер" className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm outline-none mb-2" />
-        <div className="flex gap-2 overflow-x-auto pb-2">
+        <div className="flex gap-2 overflow-x-auto pb-2" style={{ touchAction: "pan-x", WebkitOverflowScrolling: "touch", overscrollBehaviorX: "contain" }}>
           {list.map((c) => (
             <button key={c.id} onClick={() => setTo(c.id)} className={"shrink-0 flex flex-col items-center w-16 rounded-xl p-2 border transition-colors " + (to === c.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40")}>
-              <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={{ background: accentGradient(accent, 135) }}>{c.saved ? "🔖" : (c.name || "?").trim().charAt(0).toUpperCase()}</span>
+              <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={c.avatar && !c.saved ? { ...avatarStyle(c) } : { background: accentGradient(accent, 135) }}>{c.saved ? "🔖" : (c.avatar ? "" : (c.name || "?").trim().charAt(0).toUpperCase())}</span>
               <span className="text-[10px] text-slate-300 mt-1 truncate w-full text-center">{c.saved ? "Себе" : c.name}</span>
             </button>
           ))}
           {found && !people.some((c) => String(c.id) === String(found.id)) && (
             <button onClick={() => { onAddFound(found); setTo(Number(found.id)); setQ(""); }} className="shrink-0 flex flex-col items-center w-16 rounded-xl p-2 border border-cyan-700 bg-cyan-950/30">
-              <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={{ background: accentGradient(accent, 135) }}>{(found.name || "?").trim().charAt(0).toUpperCase()}</span>
+              <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold" style={found.avatar ? { ...avatarStyle(found) } : { background: accentGradient(accent, 135) }}>{found.avatar ? "" : (found.name || "?").trim().charAt(0).toUpperCase()}</span>
               <span className="text-[10px] text-cyan-200 mt-1 truncate w-full text-center">{found.name}</span>
             </button>
           )}
@@ -2439,11 +2448,12 @@ function gradientTextStyle(key) {
   const m = maps[key];
   if (!m) return undefined;
   return {
-    background: m.background,
+    backgroundImage: m.background,   // NOT the "background" shorthand: it resets background-clip and left a bare rectangle when switching styles quickly
     backgroundSize: "200% auto",
     WebkitBackgroundClip: "text",
     backgroundClip: "text",
     color: "transparent",
+    WebkitTextFillColor: "transparent",
     textShadow: "0 0 12px " + m.shadow,
     animation: "shimmerText 2s linear infinite",
   };
@@ -2909,6 +2919,21 @@ function BadgeInfoModal({ info, accent, onClose }) {
   );
 }
 
+function copyPlain(txt) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt).catch(() => copyFallback(txt));
+  } catch (e) {}
+  copyFallback(txt);
+}
+function copyFallback(txt) {
+  try {
+    const ta = document.createElement("textarea"); ta.value = txt; ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;"; document.body.appendChild(ta); ta.focus(); ta.select(); document.execCommand("copy"); document.body.removeChild(ta);
+  } catch (e) {}
+}
+function tsTime(ts) {
+  const d = new Date(Number(ts));
+  return isNaN(d.getTime()) ? nowLabel() : String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
 function nowLabel() {
   const d = new Date();
   return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
@@ -3752,6 +3777,56 @@ function ChatFoldersScreen({ folderOrder, hiddenFolders, onSave, onBack, accent 
   );
 }
 
+function saveImageToDevice(src, base) {
+  try {
+    const m = /^data:image\/(\w+)/.exec(src || ""); const ext = m ? (m[1] === "jpeg" ? "jpg" : m[1]) : "jpg";
+    const a = document.createElement("a"); a.href = src; a.download = (base || "novagram-avatar") + "." + ext;
+    document.body.appendChild(a); a.click(); a.remove();
+    return true;
+  } catch (e) { return false; }
+}
+// Full-screen photo viewer for avatars. `actions` = [{label, onClick, danger}] shown in the top-right "⋮" menu.
+function AvatarViewer({ src, title, actions, onClose }) {
+  const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    const k = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  }, []);
+  return ReactDOM.createPortal(
+    <div className="fixed inset-0 z-[120] flex flex-col" style={{ background: "#000" }}>
+      <div className="flex items-center gap-2 px-3 py-3 shrink-0" style={{ background: "linear-gradient(#000c,#0000)" }}>
+        <button onClick={onClose} aria-label="Назад" className="w-10 h-10 rounded-full flex items-center justify-center text-white text-2xl">‹</button>
+        <p className="flex-1 min-w-0 truncate text-white text-sm font-medium">{title}</p>
+        {actions && actions.length > 0 && (
+          <button onClick={() => setMenu((v) => !v)} aria-label="Меню" className="w-10 h-10 rounded-full flex items-center justify-center text-white text-2xl leading-none">⋮</button>
+        )}
+      </div>
+      <div className="flex-1 min-h-0 flex items-center justify-center p-2" onClick={() => setMenu(false)}>
+        <img src={src} alt="" className="max-w-full max-h-full object-contain" style={{ touchAction: "pan-x pan-y" }} />
+      </div>
+      {menu && (
+        <React.Fragment>
+          <div className="absolute inset-0" onClick={() => setMenu(false)} />
+          <div className="absolute right-3 top-14 w-60 rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl py-1 text-sm">
+            {actions.map((a, i) => (
+              <button key={i} onClick={() => { setMenu(false); a.onClick(); }} className={"w-full px-4 py-3 text-left hover:bg-slate-800 " + (a.danger ? "text-rose-400" : "text-slate-100")}>{a.label}</button>
+            ))}
+          </div>
+        </React.Fragment>
+      )}
+    </div>,
+    document.body
+  );
+}
+async function shareImage(src, notify) {
+  try {
+    const blob = await (await fetch(src)).blob();
+    const file = new File([blob], "avatar." + ((blob.type || "image/jpeg").split("/")[1] || "jpg"), { type: blob.type || "image/jpeg" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  notify && notify("Поделиться на этом устройстве нельзя");
+}
+
 function SettingsScreen({
   phoneLabel, profile, accent, onBack, onLogout, notify,
   onTriggerPhoto, onOpenEditProfile, onOpenNotifications, onOpenAppearance, onOpenAbout, onOpenPower, onOpenFont,
@@ -3760,9 +3835,10 @@ function SettingsScreen({
   badgesByChat, customBadges, onShowBadgeInfo,
   isAdmin, onOpenAdmin, starsBalance, onOpenStarsStats, receivedGifts, onOpenCraft, onOpenGifts,
   pinnedGiftIds, onTogglePin, wornGift, wornNftId, onToggleWear, ratingPoints, ratingRows, onSetRating, ratingShow,
-  gramBalance, walletDesign, onWalletDesign, walletEmojis, onWalletEmojis, onGramGrant, onChangeExtras, myName,
+  gramBalance, walletDesign, onWalletDesign, walletEmojis, onWalletEmojis, onGramGrant, onChangeExtras, myName, onRemovePhoto,
 }) {
   const t = useT();
+  const [avatarOpen, setAvatarOpen] = useState(false);
   const [profileTab, setProfileTab] = useState("info");
   const [ratingOpen, setRatingOpen] = useState(false);
   const [extraCard, setExtraCard] = useState(null);
@@ -3814,21 +3890,31 @@ function SettingsScreen({
 
         <div className="relative isolate flex flex-col items-center pt-2 pb-6 px-4">
           {wornGift && <NftProfileBg gift={wornGift} />}
-          <button onClick={onTriggerPhoto} className="relative">
-            <AvatarFrame frameId={profile.frameId} accent={accent} size={96}>
-              {profile.avatarImage ? (
-                <img src={profile.avatarImage} alt="" className="w-24 h-24 rounded-full object-cover" />
-              ) : (
-                <div className="w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium font-display"
-                  style={{ background: accentGradient(accent) }}>
-                  {getInitials(profile.name)}
-                </div>
-              )}
-            </AvatarFrame>
-            <div className="absolute -bottom-1 -right-1 w-8 h-8 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-900">
+          <div className="relative">
+            <button onClick={() => (profile.avatarImage ? setAvatarOpen(true) : onTriggerPhoto())} className="block">
+              <AvatarFrame frameId={profile.frameId} accent={accent} size={96}>
+                {profile.avatarImage ? (
+                  <img src={profile.avatarImage} alt="" className="w-24 h-24 rounded-full object-cover" />
+                ) : (
+                  <div className="w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium font-display"
+                    style={{ background: accentGradient(accent) }}>
+                    {getInitials(profile.name)}
+                  </div>
+                )}
+              </AvatarFrame>
+            </button>
+            <button onClick={onTriggerPhoto} aria-label="Сменить фото" className="absolute -bottom-1 -right-1 w-8 h-8 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-900">
               <IconCamera className="w-3.5 h-3.5 text-slate-300" />
-            </div>
-          </button>
+            </button>
+          </div>
+          {avatarOpen && profile.avatarImage && (
+            <AvatarViewer src={profile.avatarImage} title={profile.name} onClose={() => setAvatarOpen(false)} actions={[
+              { label: "Изменить фото", onClick: () => { setAvatarOpen(false); onTriggerPhoto(); } },
+              { label: "Сохранить в галерею", onClick: () => notify(saveImageToDevice(profile.avatarImage, "novagram-me") ? "Фото сохранено" : "Не удалось сохранить") },
+              { label: "Поделиться", onClick: () => shareImage(profile.avatarImage, notify) },
+              { label: "Удалить фото", danger: true, onClick: () => { setAvatarOpen(false); onRemovePhoto && onRemovePhoto(); } },
+            ]} />
+          )}
 
           <p className="font-display text-lg font-semibold mt-3 max-w-full flex items-center justify-center gap-1.5 flex-wrap px-6">
             {profile.statusEmoji && <span className="text-lg">{profile.statusEmoji}</span>}
@@ -5434,9 +5520,9 @@ function ProfileDesignScreen({ profile, accent, onSave, onBack, badgesByChat, cu
               </div>
             )}
           </AvatarFrame>
-          <p className="mt-2 text-sm font-semibold flex items-center gap-1.5" style={nameStyleFor(nameStyleId, accent)}>
+          <p className="mt-2 text-sm font-semibold flex items-center gap-1.5">
             {statusEmoji && <span>{statusEmoji}</span>}
-            <span>{profile.name}</span>
+            <span style={nameStyleFor(nameStyleId, accent)}>{profile.name}</span>
           </p>
         </div>
 
@@ -6247,6 +6333,7 @@ function ContactProfileScreen({
   receivedGifts, chatMessages, onSendGram, gramBalance,
 }) {
   const t = useT();
+  const [avatarOpen, setAvatarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [ratingOpen, setRatingOpen] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
@@ -6318,9 +6405,15 @@ function ContactProfileScreen({
                 <IconUser className="w-9 h-9 text-slate-400" />
               </div>
             ) : (
-              <div className={"w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
+              <button onClick={() => (chat.avatar ? setAvatarOpen(true) : notify && notify("У пользователя нет фото"))} className={"w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
                 {avatarLetter(chat)}
-              </div>
+              </button>
+            )}
+            {avatarOpen && chat.avatar && (
+              <AvatarViewer src={chat.avatar} title={chat.name} onClose={() => setAvatarOpen(false)} actions={[
+                { label: "Сохранить в галерею", onClick: () => notify && notify(saveImageToDevice(chat.avatar, "novagram-" + String(chat.username || chat.name || "avatar").replace(/[^\w-]/g, "")) ? "Фото сохранено" : "Не удалось сохранить") },
+                { label: "Поделиться", onClick: () => shareImage(chat.avatar, notify) },
+              ]} />
             )}
             {chat.secret && !chat.deleted && (
               <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-slate-900 border-2 border-slate-950 flex items-center justify-center">
@@ -6601,7 +6694,7 @@ function ContactProfileScreen({
   );
 }
 
-function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInfo, accent, onBack, onSendText, onSendAttachment, onSendGift, notify, onClearHistory, onToggleBlock, onToggleMute, onTogglePinChat, onDeleteChat, onReact, onDeleteMessage, onPinMessage, onEditMessage, isTyping, allChats, onForward, onRepeatMessage, privacy, onOpenProfile, onSendPoll, onVotePoll, onScheduleMessage, onCancelScheduled, scheduledForChat, onStartCall, onSetWallpaper }) {
+function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInfo, accent, onBack, onSendText, onSendAttachment, onSendGift, notify, onClearHistory, onToggleBlock, onToggleMute, onTogglePinChat, onDeleteChat, onReact, onDeleteMessage, onPinMessage, onEditMessage, isTyping, allChats, onForward, onRepeatMessage, privacy, onOpenProfile, onSendPoll, onVotePoll, onScheduleMessage, onCancelScheduled, scheduledForChat, onStartCall, onSetWallpaper, onBotAnswer }) {
   const { t, lang } = React.useContext(LanguageContext);
   const [text, setText] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
@@ -6765,7 +6858,7 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
   useEffect(() => { setReplyingTo(null); setEditingMsg(null); setSearchOpen(false); setSearchQuery(""); }, [chat.id]);
 
   function snippetFor(m) {
-    if (m.type === "text") return (m.content || "").slice(0, 80);
+    if (m.type === "text" || m.type === "botask") return (m.content || "").slice(0, 80);
     if (m.type === "gift") return "🎁 " + m.gift.name;
     if (m.type === "starsTransfer") return "⭐ " + m.amount + " Stars";
     if (m.type === "poll") return "📊 " + m.poll.question;
@@ -6774,6 +6867,25 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
     if (m.type === "call") return (m.callKind === "video" ? "📹 " : "📞 ") + (m.missed ? t("chat.callMissed", "Не отвечено") : formatCallDuration(m.duration));
     if (m.type === "image") return "📷 " + t("chat.photo", "Фото");
     return "📎 " + (m.fileName || t("chat.file", "Файл"));
+  }
+
+  // Full plain text of a message for copying (never truncated, no placeholders like an empty "[]").
+  function fullTextFor(m) {
+    if (m.type === "text" || m.type === "botask" || m.type === "service" || m.type === "event") return m.content || "";
+    if (m.type === "gift") return "🎁 " + (m.gift && m.gift.name ? m.gift.name : "Подарок") + (m.comment ? " — " + m.comment : "");
+    if (m.type === "starsTransfer") return "⭐ " + m.amount + " Stars";
+    if (m.type === "poll") return "📊 " + m.poll.question + (Array.isArray(m.poll.options) ? "\n" + m.poll.options.map((o) => "• " + (o.text || o)).join("\n") : "");
+    if (m.type === "dice") return m.emoji + (m.value ? " " + m.value : "");
+    if (m.type === "sticker") return m.content || "";
+    if (m.type === "call") return snippetFor(m);
+    if (m.type === "image") return "📷 " + t("chat.photo", "Фото");
+    if (m.fileName) return "📎 " + m.fileName;
+    return m.content && !/^(data|blob):/.test(String(m.content)) ? String(m.content) : "";
+  }
+  function buildCopyText(list) {
+    const items = list.filter((mm) => !mm.deleted).map((mm) => ({ mm, tx: fullTextFor(mm) })).filter((x) => x.tx);
+    if (items.length === 1) return items[0].tx;   // one message: just its text
+    return items.map(({ mm, tx }) => (mm.mine ? "Вы" : (chat.name || "Собеседник")) + (mm.time ? " [" + mm.time + "]" : "") + ": " + tx).join("\n");
   }
 
   function handleSend() {
@@ -6994,7 +7106,7 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
         <React.Fragment>
           <div className="absolute inset-0 z-20" onClick={() => setOptionsOpen(false)} />
           <div className="absolute right-3 top-16 z-30 w-52 rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl py-1 text-sm text-slate-200" onClick={() => setOptionsOpen(false)}>
-            {!chat.saved && !chat.deleted && (
+            {!chat.saved && !chat.deleted && !chat.mainBot && (
               <React.Fragment>
                 <button onClick={() => onStartCall("voice")} className="w-full px-4 py-2.5 hover:bg-slate-800 text-left flex items-center gap-2">
                   <IconPhone className="w-4 h-4 text-emerald-400" /> {t("chat.voiceCall", "Голосовой звонок")}
@@ -7120,6 +7232,19 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
                   <span className="text-4xl mb-1">⭐</span>
                   <span className="font-bold text-amber-300 text-sm">{m.amount} Stars</span>
                   <span className="text-[10px] text-slate-400 mt-1">{m.mine ? "Перевод отправлен" : "Перевод получен"}</span>
+                </div>
+              )}
+              {m.type === "botask" && (
+                <div className="min-w-[220px]">
+                  <p className="text-sm mb-2">{m.content}</p>
+                  {m.ask && (m.ask.state === "pending" || m.ask.state === "sending") ? (
+                    <div className="flex gap-2">
+                      <button disabled={m.ask.state === "sending"} onClick={() => onBotAnswer && onBotAnswer(m.id, true)} className="flex-1 py-2 rounded-xl text-sm font-semibold text-white disabled:opacity-60" style={{ background: accentGradient(accent, 90) }}>{m.ask.state === "sending" ? "…" : "Да"}</button>
+                      <button disabled={m.ask.state === "sending"} onClick={() => onBotAnswer && onBotAnswer(m.id, false)} className="flex-1 py-2 rounded-xl text-sm font-semibold text-slate-200 bg-slate-700 disabled:opacity-60">Нет</button>
+                    </div>
+                  ) : (
+                    <p className="text-xs opacity-70">{m.ask && m.ask.state === "sent" ? "✅ Отправлено" : "Отменено"}</p>
+                  )}
                 </div>
               )}
               {m.type === "dice" && <DiceMessage m={m} />}
@@ -7256,8 +7381,9 @@ function ChatWindow({ chat, messages, badgesByChat, customBadges, onShowBadgeInf
           </button>
           <button
             onClick={() => {
-              const txt = messages.filter((mm) => selectedIds.includes(mm.id) && !mm.deleted).map((mm) => (mm.mine ? "Вы" : chat.name) + " [" + mm.time + "]: " + snippetFor(mm)).join("\n");
-              if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(() => {});
+              const txt = buildCopyText(messages.filter((mm) => selectedIds.includes(mm.id)));
+              if (!txt) { notify("Нечего копировать"); return; }
+              copyPlain(txt);
               notify(t("chat.copiedN", "Скопировано: {n}").replace("{n}", selectedIds.length));
               exitSelectMode();
             }}
@@ -8914,7 +9040,7 @@ function App() {
       const list = prev[cid] || [];
       if (list.some((x) => x.netId === m.id)) return prev;
       added = true;
-      return { ...prev, [cid]: [...list, { id: msgId, netId: m.id, mine: false, type: m.type === "sticker" ? "sticker" : m.type === "gift" ? "gift" : m.type === "gram" ? "event" : "text", content: incomingText, gift: giftObj || undefined, time: nowLabel() }] };
+      return { ...prev, [cid]: [...list, { id: msgId, netId: m.id, mine: false, type: m.type === "sticker" ? "sticker" : m.type === "gift" ? "gift" : m.type === "gram" ? "event" : "text", content: incomingText, gift: giftObj || undefined, ts: m.ts || Date.now(), time: m.ts ? tsTime(m.ts) : nowLabel() }] };
     });
     setChats((prev) => {
       const exists = prev.some((c) => c.id === cid);
@@ -9124,6 +9250,15 @@ function App() {
     }
     setMessages((prev) => ({ ...prev, [activeChatId]: [...(prev[activeChatId] || []), newMsg] }));
 
+    // The official bot never chats back; it only offers to pass the text to the NovaGram administration (Да / Нет).
+    if (chat && chat.mainBot) {
+      const cid = activeChatId;
+      if (newMsg.type === "text") {
+        setTimeout(() => setMessages((prev) => ({ ...prev, [cid]: [...(prev[cid] || []), { id: Date.now() + 1 + Math.floor(Math.random() * 500), mine: false, type: "botask", content: "Отправить ваше сообщение администрации NovaGram?", ask: { text: txt, state: "pending" }, time: nowLabel() }] })), 500);
+      }
+      return;
+    }
+
     function setMsgStatus(status) {
       setMessages((prev) => ({
         ...prev,
@@ -9155,6 +9290,20 @@ function App() {
         setMessages((prev) => ({ ...prev, [activeChatId]: [...(prev[activeChatId] || []), botMsg] }));
       }, 1400);
     }
+  }
+
+  function handleBotAnswer(msgId, yes) {
+    const cid = activeChatId; if (!cid) return;
+    const msg = (messages[cid] || []).find((m) => m.id === msgId);
+    if (!msg || !msg.ask || msg.ask.state !== "pending") return;
+    const setState = (state) => setMessages((prev) => ({ ...prev, [cid]: (prev[cid] || []).map((m) => (m.id === msgId ? { ...m, ask: { ...m.ask, state } } : m)) }));
+    const reply = (text) => setMessages((prev) => ({ ...prev, [cid]: [...(prev[cid] || []), { id: Date.now() + 7 + Math.floor(Math.random() * 500), mine: false, type: "text", content: text, time: nowLabel() }] }));
+    if (!yes) { setState("no"); reply("Хорошо, сообщение не отправлено."); return; }
+    if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return; }
+    setState("sending");
+    netApi(serverUrl, "/api/support", { token: netSession.token, text: msg.ask.text })
+      .then((r) => { if (r.error) { setState("pending"); showToast(r.error); } else { setState("sent"); reply("✅ Сообщение отправлено администрации NovaGram."); } })
+      .catch(() => { setState("pending"); showToast("Нет связи с сервером"); });
   }
 
   function handleReactMessage(messageId, emoji) {
@@ -9282,8 +9431,7 @@ function App() {
   }, []);
 
   function handleStartCall(kind) {
-    if (!activeChatId) return;
-    setActiveCall({ chatId: activeChatId, kind });
+    showToast("Вызовы временно отключены.");   // calls are switched off for now (CallScreen stays unused)
   }
 
   function handleEndCall(duration, wasRinging) {
@@ -9730,6 +9878,7 @@ function App() {
           privacy={privacy}
           onClearHistory={() => setMessages({ ...messages, [activeChatId]: [] })}
           onToggleBlock={() => {
+            if (activeChat.mainBot) { showToast("Официального бота заблокировать нельзя"); return; }
             setChats(chats.map((c) => c.id === activeChatId ? { ...c, blocked: !c.blocked } : c));
             showToast(activeChat.blocked ? "Разблокирован" : "Заблокирован");
           }}
@@ -9755,6 +9904,7 @@ function App() {
           onCancelScheduled={handleCancelScheduled}
           scheduledForChat={scheduledMessages[activeChatId] || []}
           onStartCall={handleStartCall}
+          onBotAnswer={handleBotAnswer}
           onSetWallpaper={handleSetWallpaper}
           isTyping={typingChatId === activeChatId}
           onOpenProfile={() => setScreen("contactProfile")}
@@ -9805,6 +9955,7 @@ function App() {
           onBack={() => setScreen("chats")}
           onLogout={handleLogout}
           notify={showToast}
+          onRemovePhoto={() => { setProfile((pr) => ({ ...pr, avatarImage: null })); showToast("Фото удалено"); }}
           onTriggerPhoto={() => {
             const input = document.createElement("input");
             input.type = "file"; input.accept = "image/*";

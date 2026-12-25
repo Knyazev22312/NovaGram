@@ -181,12 +181,12 @@ const ADMIN_PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport conte
 <h2>NovaGram — выдача номеров</h2><input id=k type=password placeholder="ADMIN_KEY"><input id=l placeholder="Кому (метка, необязательно)"><select id=cs style="font:inherit;padding:10px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#fff;width:100%;box-sizing:border-box;margin:4px 0"></select><input id=cc placeholder="Или свой код страны, например 380 или 7 (важнее списка)" inputmode=numeric><input id=c type=number value=1 min=1 max=20>
 <button onclick=issue()>Выдать номер(а)</button><button onclick=list() style="background:#334155">Список выданных</button>
 <hr style="border-color:#334155;margin:18px 0"><input id=ow placeholder="Номер владельца (@Nova), например 888" inputmode=numeric><button onclick=owner() style="background:#0891b2">Назначить владельцем</button>
-<hr style="border-color:#334155;margin:18px 0"><input id=cn placeholder="Свой номер, например 888 или 888777" inputmode=numeric><button onclick=custom() style="background:#7c3aed">Добавить свой номер</button><div id=o></div><script>
+<hr style="border-color:#334155;margin:18px 0"><input id=cn placeholder="Свой номер от 1 цифры: 7, +1, 888, 888777" inputmode=numeric><button onclick=custom() style="background:#7c3aed">Добавить свой номер</button><div id=o></div><script>
 const $=i=>document.getElementById(i);const fmt=n=>'+'+n.slice(0,3)+' '+n.slice(3);const CT=${JSON.stringify(COUNTRIES)};$('cs').innerHTML='<option value="">888 — служебный код (по умолчанию)</option><option value="random">🎲 Случайная страна (весь мир)</option>'+CT.map(c=>'<option value="'+c[0]+'">+'+c[0]+' — '+c[1]+'</option>').join('');
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({key:$('k').value},b||{}))});return r.json()}
 async function issue(){const sel=$('cs').value;const r=await api('/api/issue',{count:+$('c').value,label:$('l').value,cc:$('cc').value||(sel&&sel!=='random'?sel:''),random:sel==='random'&&!$('cc').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>В приложении: код страны в первое поле, остальные цифры во второе</small>'+r.items.map(i=>'<code>+'+i.cc+' '+i.number.slice(i.cc.length)+(i.country?' · '+i.country:'')+'</code>').join('')}
 async function list(){const r=await api('/api/list');if(r.error){$('o').textContent='Ошибка: '+r.error;return}$('o').innerHTML='<small>Админ-номер: '+fmt(r.adminNumber)+' · Владелец: '+r.owner+'</small>'+r.users.map(u=>'<code>'+fmt(u.id)+' — '+(u.name||'')+' @'+(u.username||'')+(u.revoked?' [отозван]':'')+' <a href=# onclick="rev(\\''+u.id+'\\',event)">'+(u.revoked?'вернуть':'отозвать')+'</a>'+(u.claimed?' · <a href=# onclick="unc(\\\''+u.id+'\\\',event)">сбросить привязку</a>':'')+'</code>').join('')}
-async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. Вводи: первые 1–3 цифры в поле кода, остальные в длинное поле.</small><code>'+r.number+'</code>'}
+async function custom(){const r=await api('/api/custom',{number:$('cn').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Добавлено. В приложении: первые 1–3 цифры в поле кода, остальное (если есть) во второе поле. Номер из одной цифры вводится только в поле кода.</small><code>+'+r.number+'</code>'}
 async function owner(){const r=await api('/api/owner',{number:$('ow').value});$('o').innerHTML=r.error?'Ошибка: '+r.error:'<small>Владелец назначен: '+r.owner+'. Зайди этим номером заново.</small>'}
 async function unc(n,e){e.preventDefault();await api('/api/unclaim',{number:n});list()}
 async function rev(n,e){e.preventDefault();await api('/api/revoke',{number:n});list()}
@@ -521,6 +521,21 @@ const server = http.createServer(async (req, res) => {
       save();
       const delivered = push(to, "message", m);
       return send(res, 200, { ok: true, id: m.id, delivered, ts: m.ts });
+    }
+
+    if (url.pathname === "/api/support") {   // "Отправить сообщение администрации?" -> Да: lands in the owner's inbox as a normal chat message from this user
+      if (limited("support:" + me.id, 5, 60000)) return send(res, 429, { error: "Слишком много обращений, подождите минуту" });
+      const owner = ownerNumber();
+      if (!owner || !db.users[owner]) return send(res, 404, { error: "Администрация недоступна" });
+      if (owner === me.id) return send(res, 400, { error: "Вы и есть администрация" });
+      const text = String(b.text || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, 1500);
+      if (!text) return send(res, 400, { error: "empty" });
+      const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to: owner, type: "text", content: "📩 Обращение в поддержку:\n" + text, ts: Date.now() };
+      (db.inbox[owner] = db.inbox[owner] || []).push(m);
+      if (db.inbox[owner].length > 500) db.inbox[owner].shift();
+      save();
+      push(owner, "message", m);
+      return send(res, 200, { ok: true });
     }
 
     if (url.pathname === "/api/ack") {

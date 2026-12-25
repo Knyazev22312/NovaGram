@@ -117,6 +117,36 @@
   .animate-aurora-b { animation: auroraDriftB 11s ease-in-out infinite; }
   .animate-pulse-glow { animation: pulseGlow 2.4s ease-in-out infinite; }
   .animate-toast-in { animation: toastIn 0.25s ease-out; }
+.ab-svg{width:100%;height:100%;display:block;overflow:visible}
+.ab-svg *{transform-box:view-box}
+.ab-on .ab-bob{animation:abBob 3.5s ease-in-out infinite}
+.ab-on .ab-head{transform-origin:100px 108px;animation:abHead 7s ease-in-out infinite}
+.ab-on .ab-wing{transform-origin:127px 114px;animation:abWing 7s ease-in-out infinite}
+.ab-on .ab-eyeL{transform-origin:82px 68px;animation:abEye 7s ease-in-out infinite}
+.ab-on .ab-eyeR{transform-origin:118px 68px;animation:abEye 7s ease-in-out infinite}
+.ab-on .ab-open{animation:abOpen 7s ease-in-out infinite}
+.ab-on .ab-smile{animation:abSmile 7s ease-in-out infinite}
+.ab-on .ab-burst{transform-origin:100px 130px;animation:abBurst 7s ease-out infinite}
+.ab-on .ab-star{transform-origin:100px 131px;animation:abStar 7s ease-in-out infinite}
+.ab-on .ab-haloglow{animation:abHalo 3s ease-in-out infinite}
+.ab-on .ab-sp{opacity:0;animation:abSp 7s ease-in-out infinite}
+.ab-on .s1{animation-delay:.0s}.ab-on .s2{animation-delay:.15s}.ab-on .s3{animation-delay:.3s}.ab-on .s4{animation-delay:.1s}.ab-on .s5{animation-delay:.25s}.ab-on .s6{animation-delay:.4s}.ab-on .s7{animation-delay:.05s}
+@keyframes abBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+@keyframes abHalo{0%,100%{opacity:.45}50%{opacity:.8}}
+@keyframes abHead{0%,26%{transform:rotate(0)}36%,50%{transform:rotate(7deg) translateY(3px)}58%{transform:rotate(-3deg)}66%{transform:rotate(-2deg)}82%,100%{transform:rotate(0)}}
+@keyframes abWing{0%,28%{transform:rotate(0)}38%,50%{transform:rotate(17deg)}57%{transform:rotate(-17deg)}62%{transform:rotate(-5deg)}67%{transform:rotate(-17deg)}73%{transform:rotate(-5deg)}78%{transform:rotate(-14deg)}88%,100%{transform:rotate(0)}}
+@keyframes abEye{0%,11%{transform:scaleY(1)}12%{transform:scaleY(.1)}13.5%,32%{transform:scaleY(1)}37%,52%{transform:scaleY(.1)}57%{transform:scaleY(1.1)}80%{transform:scaleY(1)}100%{transform:scaleY(1)}}
+@keyframes abOpen{0%,56%{opacity:0}59%,76%{opacity:1}80%,100%{opacity:0}}
+@keyframes abSmile{0%,56%{opacity:1}59%,76%{opacity:0}80%,100%{opacity:1}}
+@keyframes abBurst{0%,55%{transform:scale(.3);opacity:0}60%{transform:scale(1.15);opacity:.6}78%{transform:scale(1.7);opacity:.15}84%,100%{transform:scale(1.8);opacity:0}}
+@keyframes abStar{0%,55%{transform:scale(1)}62%{transform:scale(1.28)}74%{transform:scale(1.12)}84%,100%{transform:scale(1)}}
+@keyframes abSp{0%,57%{opacity:0;transform:scale(.2)}62%{opacity:1;transform:scale(1.5)}70%{opacity:.7;transform:scale(1)}78%,100%{opacity:0;transform:scale(.2)}}
+  @keyframes avFadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes avZoomIn { from { transform: scale(.78); opacity: .2; } to { transform: scale(1); opacity: 1; } }
+  .av-fade-in { animation: avFadeIn .22s ease-out both; }
+  .av-fade-out { animation: avFadeIn .18s ease-in reverse both; }
+  .av-zoom-in { animation: avZoomIn .26s cubic-bezier(.2,.8,.2,1) both; }
+  .av-zoom-out { animation: avZoomIn .18s ease-in reverse both; }
   .shimmer-text {
     background-size: 200% auto;
     -webkit-background-clip: text;
@@ -192,7 +222,7 @@
 </script>
 
 <script type="text/babel" data-presets="react">
-const { useState, useRef, useEffect } = React;
+const { useState, useRef, useEffect, useMemo } = React;
 
 /* ---------- i18n: language context + translator ---------- */
 const LanguageContext = React.createContext({ t: (key, fallback) => fallback, lang: "ru" });
@@ -1177,6 +1207,7 @@ const GIFTS = [
   { id: "rose", name: "Роза", icon: "🌹", price: 25, bg: "from-red-600 to-rose-900", c1: "#ef4444", c2: "#7f1d1d" },
   { id: "bouquet", name: "Букет", icon: "💐", price: 50, bg: "from-fuchsia-500 to-pink-700", c1: "#e879f9", c2: "#86198f" },
   { id: "wine", name: "Бутылка вина", icon: "🍾", price: 50, bg: "from-emerald-600 to-green-900", c1: "#34d399", c2: "#064e3b" },
+  { id: "angel", name: "Новогодний Мишка", icon: "🧸", price: 50, bg: "from-sky-600 to-slate-900", c1: "#3d6f8f", c2: "#14242f" },
 ];
 // NFT: the only collectible. "Original" is the plain (not upgraded) trophy; Gold / Silver / Bronze are the upgraded models.
 // rarityPermille comes from the models list (Gold 17%, Silver 33%, Bronze 50%).
@@ -1249,6 +1280,94 @@ function GiftSprite({ id, style }) {
     <div className="gift-sprite" style={{ aspectRatio: "1 / 1", backgroundImage: "url(" + animBase() + "/anims/" + id + ".webp)", backgroundRepeat: "no-repeat", backgroundSize: (a.n * 100) + "% 100%",
       animation: "spriteRun " + a.dur + "s steps(" + a.n + ", jump-none) infinite alternate", filter: "drop-shadow(0 6px 10px rgba(0,0,0,.35))", ...style }} />
   );
+}
+
+// "Новогодний Мишка": hand-drawn SVG angel bear (CSS-animated: sleepy -> wakes up -> golden burst), no image files needed.
+const ANGEL_SVG = `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" class="ab-svg" aria-hidden="true">
+<defs>
+<linearGradient id="abGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2a0"/><stop offset=".35" stop-color="#ffd043"/><stop offset=".72" stop-color="#f0a313"/><stop offset="1" stop-color="#c97b0b"/></linearGradient>
+<linearGradient id="abWing" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe98f"/><stop offset=".5" stop-color="#f6b823"/><stop offset="1" stop-color="#d98c10"/></linearGradient>
+<radialGradient id="abFur" cx=".38" cy=".3" r=".85"><stop offset="0" stop-color="#fff6e6"/><stop offset=".55" stop-color="#f8dbb2"/><stop offset="1" stop-color="#e9b57e"/></radialGradient>
+<radialGradient id="abFur2" cx=".4" cy=".3" r=".9"><stop offset="0" stop-color="#fbe2b8"/><stop offset="1" stop-color="#e2a672"/></radialGradient>
+<linearGradient id="abRobe" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9e4f2"/></linearGradient>
+<linearGradient id="abSash" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9ad9ff"/><stop offset="1" stop-color="#3f8ee0"/></linearGradient>
+<radialGradient id="abGlow"><stop offset="0" stop-color="#fffbe0" stop-opacity="1"/><stop offset=".3" stop-color="#ffe27a" stop-opacity=".85"/><stop offset="1" stop-color="#ffc233" stop-opacity="0"/></radialGradient>
+<filter id="abBlur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+<path id="abF" d="M0,0 C8,-13 34,-14 46,0 C34,14 8,13 0,0Z"/>
+<path id="abSp" d="M0,-5 Q.8,-.8 5,0 Q.8,.8 0,5 Q-.8,.8 -5,0 Q-.8,-.8 0,-5Z"/>
+<g id="abWingR">
+ <use href="#abF" transform="translate(127 114) rotate(-40) scale(1.45 1.3)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(-24) scale(1.45 1.3)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(-8) scale(1.45 1.3)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(8) scale(1.45 1.3)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(24) scale(1.45 1.3)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(-32) scale(1.15 1.05)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(-16) scale(1.15 1.05)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(0) scale(1.15 1.05)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(16) scale(1.15 1.05)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(-24) scale(0.85 0.85)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(-8) scale(0.85 0.85)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(8) scale(0.85 0.85)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <use href="#abF" transform="translate(127 114) rotate(24) scale(0.85 0.85)" fill="url(#abWing)" stroke="#c47a0c" stroke-width=".9"/>
+ <path d="M124,114 C130,90 160,68 194,60 C194,84 172,106 142,118Z" fill="url(#abWing)" stroke="#c47a0c" stroke-width="1"/>
+ <path d="M138,100 C152,84 170,72 188,66" fill="none" stroke="#fff6c0" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+</g>
+
+</defs>
+
+<ellipse class="ab-haloglow" cx="100" cy="21" rx="36" ry="12" fill="#ffd54a" opacity=".35" filter="url(#abBlur)"/>
+<g class="ab-bob">
+ <g class="ab-wing"><g><use href="#abWingR"/></g></g>
+ <g transform="translate(200 0) scale(-1 1)"><g class="ab-wing"><use href="#abWingR"/></g></g>
+
+ <!-- robe -->
+ <path d="M58,132 C58,102 78,92 100,92 C122,92 142,102 142,132 C142,156 124,170 100,170 C76,170 58,156 58,132Z" fill="url(#abRobe)" stroke="#c9d6e6" stroke-width="1"/>
+ <path d="M118,98 L134,108 C122,134 106,154 94,172 L78,166 C98,148 112,126 118,98Z" fill="url(#abSash)" stroke="#2f78c8" stroke-width="1"/>
+ <path d="M64,160 Q100,182 136,160" fill="none" stroke="url(#abGold)" stroke-width="5.5" stroke-linecap="round"/>
+
+ <!-- feet -->
+ <g transform="rotate(-14 52 160)"><ellipse cx="50" cy="160" rx="25" ry="22" fill="url(#abFur2)" stroke="#c98d56" stroke-width="1.2"/>
+  <ellipse cx="50" cy="163" rx="12" ry="10" fill="#9a5a30"/><circle cx="37" cy="147" r="4.4" fill="#9a5a30"/><circle cx="50" cy="143" r="4.4" fill="#9a5a30"/><circle cx="63" cy="147" r="4.4" fill="#9a5a30"/></g>
+ <g transform="rotate(14 148 160)"><ellipse cx="150" cy="160" rx="25" ry="22" fill="url(#abFur2)" stroke="#c98d56" stroke-width="1.2"/>
+  <ellipse cx="150" cy="163" rx="12" ry="10" fill="#9a5a30"/><circle cx="137" cy="147" r="4.4" fill="#9a5a30"/><circle cx="150" cy="143" r="4.4" fill="#9a5a30"/><circle cx="163" cy="147" r="4.4" fill="#9a5a30"/></g>
+
+ <!-- glow + star -->
+ <circle class="ab-burst" cx="100" cy="130" r="42" fill="url(#abGlow)" opacity="0"/>
+ <g class="ab-star"><path d="M100,110 L104,124 L118,120 L108,131 L120,140 L106,138 L104,152 L98,139 L83,142 L92,131 L82,120 L96,124Z" fill="url(#abGold)" stroke="#e08f10" stroke-width="1"/>
+  <circle cx="100" cy="131" r="8" fill="#fffbe6" opacity=".95"/><circle cx="100" cy="131" r="13" fill="url(#abGlow)" opacity=".8"/></g>
+
+ <!-- paws -->
+ <g transform="rotate(18 80 138)"><ellipse cx="80" cy="140" rx="13" ry="16" fill="url(#abFur)" stroke="#d09a64" stroke-width="1.2"/><ellipse cx="80" cy="128" rx="12" ry="4.2" fill="none" stroke="url(#abGold)" stroke-width="3.4"/></g>
+ <g transform="rotate(-18 120 138)"><ellipse cx="120" cy="140" rx="13" ry="16" fill="url(#abFur)" stroke="#d09a64" stroke-width="1.2"/><ellipse cx="120" cy="128" rx="12" ry="4.2" fill="none" stroke="url(#abGold)" stroke-width="3.4"/></g>
+
+ <!-- head -->
+ <g class="ab-head">
+  <ellipse class="ab-halo" cx="100" cy="20" rx="32" ry="8.5" fill="none" stroke="url(#abGold)" stroke-width="5"/>
+  <circle cx="63" cy="40" r="15.5" fill="url(#abFur)" stroke="#d09a64" stroke-width="1.2"/><circle cx="65" cy="42" r="9" fill="#f2aaa0"/>
+  <circle cx="137" cy="40" r="15.5" fill="url(#abFur)" stroke="#d09a64" stroke-width="1.2"/><circle cx="135" cy="42" r="9" fill="#f2aaa0"/>
+  <circle cx="100" cy="70" r="44" fill="url(#abFur)" stroke="#d6a06a" stroke-width="1.4"/>
+  <path d="M88,28 Q85,48 88,62 M112,28 Q115,48 112,62" fill="none" stroke="#c99a70" stroke-width="1" opacity=".35"/>
+  <circle cx="70" cy="84" r="6" fill="#f4a39a" opacity=".4"/><circle cx="130" cy="84" r="6" fill="#f4a39a" opacity=".4"/>
+  <ellipse cx="100" cy="85" rx="19" ry="14.5" fill="#fdeacb"/>
+  <g class="ab-eyeL"><ellipse cx="82" cy="68" rx="4.8" ry="5.8" fill="#1c1210"/><circle cx="80.6" cy="65.8" r="1.5" fill="#fff"/></g>
+  <g class="ab-eyeR"><ellipse cx="118" cy="68" rx="4.8" ry="5.8" fill="#1c1210"/><circle cx="116.6" cy="65.8" r="1.5" fill="#fff"/></g>
+  <ellipse cx="100" cy="79" rx="6.6" ry="4.7" fill="#2b1b15"/><ellipse cx="98.4" cy="77.4" rx="2" ry="1" fill="#fff" opacity=".6"/>
+  <path d="M100,83 L100,87" stroke="#9c6238" stroke-width="1.4" stroke-linecap="round"/>
+  <path class="ab-smile" d="M91,88 Q100,95 109,88" fill="none" stroke="#a5683a" stroke-width="1.9" stroke-linecap="round"/>
+  <g class="ab-open" opacity="0"><path d="M90,87 Q100,105 110,87 Q100,90 90,87Z" fill="#7d1f2c"/><ellipse cx="100" cy="96" rx="5" ry="3" fill="#ee7f8c"/></g>
+ </g>
+
+ <!-- sparkles -->
+ <g fill="#fff3b0">
+  <use class="ab-sp s1" href="#abSp" x="30" y="70"/><use class="ab-sp s2" href="#abSp" x="170" y="64"/><use class="ab-sp s3" href="#abSp" x="22" y="118"/>
+  <use class="ab-sp s4" href="#abSp" x="180" y="120"/><use class="ab-sp s5" href="#abSp" x="48" y="34"/><use class="ab-sp s6" href="#abSp" x="152" y="30"/><use class="ab-sp s7" href="#abSp" x="100" y="108"/>
+ </g>
+</g>
+</svg>`;
+let ANGEL_UID = 0;
+function AngelBear({ style, animated }) {
+  const html = useMemo(() => { const u = ++ANGEL_UID; return ANGEL_SVG.replace(/(id="|url\(#|href="#)ab(\w+)/g, "$1ab" + u + "_$2"); }, []);
+  return <div className={animated ? "ab-on" : ""} style={{ aspectRatio: "1 / 1", filter: "drop-shadow(0 6px 10px rgba(0,0,0,.35))", ...style }} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 const NFT_CACHE = {};
@@ -1408,6 +1527,8 @@ function GiftArt({ gift, size, tag, preview, animate }) {
         {g.variant ? (
           <NftAnim variant={g.variant} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
             fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : tiny ? 26 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
+        ) : g.id === "angel" ? (
+          <AngelBear animated={!tiny} style={{ width: big ? "84%" : "80%", marginBottom: big ? "9%" : 0 }} />
         ) : GIFT_ANIMS[g.id] && animReady ? (
           <GiftSprite id={g.id} style={{ width: big ? "80%" : "76%", marginBottom: big ? "9%" : 0 }} />
         ) : (
@@ -3777,6 +3898,57 @@ function ChatFoldersScreen({ folderOrder, hiddenFolders, onSave, onBack, accent 
   );
 }
 
+// Telegram-like profile header: the round avatar grows into a full-width photo at the top (content slides down),
+// swipe up / scroll collapses it, pulling down expands it. `onOpenViewer` is called when the expanded photo is tapped.
+function HeroAvatar({ src, size, exp, setExp, onOpenViewer, onNoPhoto, extra, children, mb }) {
+  const sz = size || 96;
+  const ref = useRef(null);
+  const [geo, setGeo] = useState({ w: 0, top: 0, h: 0 });
+  const measure = () => {
+    const el = ref.current; if (!el || !el.parentElement) return null;
+    const par = el.parentElement; const sc = el.closest(".overflow-y-auto");
+    const w = par.clientWidth;
+    const top = sc ? el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop : 0;
+    const h = Math.min(w * 1.02, window.innerHeight * 0.58);
+    return { w, top, h };
+  };
+  const expand = () => { if (!src) return; const g = measure(); if (g) { setGeo(g); setExp(true); } };
+  useEffect(() => {
+    const el = ref.current; const sc = el && el.closest(".overflow-y-auto"); if (!sc) return;
+    let y0 = null;
+    const ts = (e) => { y0 = e.touches[0].clientY; };
+    const tm = (e) => {
+      if (y0 == null) return; const dy = e.touches[0].clientY - y0;
+      if (exp && dy < -28) { y0 = null; setExp(false); }
+      else if (!exp && src && dy > 46 && sc.scrollTop <= 0) { y0 = null; expand(); }
+    };
+    const sk = () => { if (exp && sc.scrollTop > 30) setExp(false); };
+    sc.addEventListener("touchstart", ts, { passive: true }); sc.addEventListener("touchmove", tm, { passive: true }); sc.addEventListener("scroll", sk, { passive: true });
+    return () => { sc.removeEventListener("touchstart", ts); sc.removeEventListener("touchmove", tm); sc.removeEventListener("scroll", sk); };
+  }, [exp, src]);
+  const ease = "cubic-bezier(.22,.8,.24,1)"; const dur = ".3s";
+  return (
+    <div ref={ref} className="relative shrink-0" onClick={() => { if (!src) { onNoPhoto && onNoPhoto(); } else if (exp) { onOpenViewer && onOpenViewer(); } else { expand(); } }}
+      style={{
+        width: exp ? geo.w : sz, height: exp ? geo.h : sz, marginTop: exp ? -geo.top : 0, marginBottom: exp ? 0 : (mb || 0), cursor: "pointer", zIndex: exp ? 1 : undefined,
+        transition: "width " + dur + " " + ease + ", height " + dur + " " + ease + ", margin-top " + dur + " " + ease + ", margin-bottom " + dur + " " + ease,
+      }}>
+      <div className="absolute inset-0 flex items-center justify-center" style={{ opacity: exp ? 0 : 1, transition: "opacity .14s", pointerEvents: "none" }}>{children}</div>
+      {src && (
+        <div className="absolute inset-0 overflow-hidden" style={{ borderRadius: exp ? 0 : sz / 2, opacity: exp ? 1 : 0, transition: "border-radius " + dur + " " + ease + ", opacity .16s" + (exp ? "" : " .12s") }}>
+          <img src={src} alt="" className="w-full h-full object-cover" draggable={false} />
+          <div className="absolute inset-x-0 bottom-0" style={{ height: "42%", background: "linear-gradient(transparent, rgba(0,0,0,.62))", opacity: exp ? 1 : 0, transition: "opacity " + dur }} />
+        </div>
+      )}
+      {extra}
+    </div>
+  );
+}
+function heroNameStyle(exp) {
+  return exp
+    ? { position: "relative", zIndex: 3, marginTop: -62, alignSelf: "flex-start", paddingLeft: 16, justifyContent: "flex-start", textAlign: "left", textShadow: "0 1px 10px rgba(0,0,0,.85)", transition: "margin-top .3s cubic-bezier(.22,.8,.24,1)" }
+    : { marginTop: undefined, transition: "margin-top .3s cubic-bezier(.22,.8,.24,1)" };
+}
 function saveImageToDevice(src, base) {
   try {
     const m = /^data:image\/(\w+)/.exec(src || ""); const ext = m ? (m[1] === "jpeg" ? "jpg" : m[1]) : "jpg";
@@ -3786,14 +3958,16 @@ function saveImageToDevice(src, base) {
   } catch (e) { return false; }
 }
 // Full-screen photo viewer for avatars. `actions` = [{label, onClick, danger}] shown in the top-right "⋮" menu.
-function AvatarViewer({ src, title, actions, onClose }) {
+function AvatarViewer({ src, title, actions, onClose: onCloseNow }) {
   const [menu, setMenu] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const onClose = () => { if (closing) return; setClosing(true); setTimeout(onCloseNow, 180); };
   useEffect(() => {
     const k = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
   }, []);
   return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-[120] flex flex-col" style={{ background: "#000" }}>
+    <div className={"fixed inset-0 z-[120] flex flex-col " + (closing ? "av-fade-out" : "av-fade-in")} style={{ background: "#000" }}>
       <div className="flex items-center gap-2 px-3 py-3 shrink-0" style={{ background: "linear-gradient(#000c,#0000)" }}>
         <button onClick={onClose} aria-label="Назад" className="w-10 h-10 rounded-full flex items-center justify-center text-white text-2xl">‹</button>
         <p className="flex-1 min-w-0 truncate text-white text-sm font-medium">{title}</p>
@@ -3802,7 +3976,7 @@ function AvatarViewer({ src, title, actions, onClose }) {
         )}
       </div>
       <div className="flex-1 min-h-0 flex items-center justify-center p-2" onClick={() => setMenu(false)}>
-        <img src={src} alt="" className="max-w-full max-h-full object-contain" style={{ touchAction: "pan-x pan-y" }} />
+        <img src={src} alt="" className={"max-w-full max-h-full object-contain " + (closing ? "av-zoom-out" : "av-zoom-in")} style={{ touchAction: "pan-x pan-y" }} />
       </div>
       {menu && (
         <React.Fragment>
@@ -3839,6 +4013,7 @@ function SettingsScreen({
 }) {
   const t = useT();
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [heroExp, setHeroExp] = useState(false);
   const [profileTab, setProfileTab] = useState("info");
   const [ratingOpen, setRatingOpen] = useState(false);
   const [extraCard, setExtraCard] = useState(null);
@@ -3878,7 +4053,7 @@ function SettingsScreen({
         <div className="relative overflow-hidden border-b border-slate-800">
           <div className={"absolute inset-0 opacity-25 " + (profileBackgroundIsAnimated(profile, badgesByChat.me, customBadges) ? "shimmer-bg" : "")} style={profileBackgroundStyle(profile, accent, undefined, badgesByChat.me, customBadges)} />
           <HeaderGlow accent={accent} />
-          <div className="relative flex items-center justify-between px-4 pt-5">
+          <div className="relative z-20 flex items-center justify-between px-4 pt-5">
           <button onClick={onBack} className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-slate-800/70 transition-colors">
             <IconChevronLeft className="w-5 h-5 text-slate-300" />
           </button>
@@ -3890,23 +4065,21 @@ function SettingsScreen({
 
         <div className="relative isolate flex flex-col items-center pt-2 pb-6 px-4">
           {wornGift && <NftProfileBg gift={wornGift} />}
-          <div className="relative">
-            <button onClick={() => (profile.avatarImage ? setAvatarOpen(true) : onTriggerPhoto())} className="block">
-              <AvatarFrame frameId={profile.frameId} accent={accent} size={96}>
-                {profile.avatarImage ? (
-                  <img src={profile.avatarImage} alt="" className="w-24 h-24 rounded-full object-cover" />
-                ) : (
-                  <div className="w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium font-display"
-                    style={{ background: accentGradient(accent) }}>
-                    {getInitials(profile.name)}
-                  </div>
-                )}
-              </AvatarFrame>
-            </button>
-            <button onClick={onTriggerPhoto} aria-label="Сменить фото" className="absolute -bottom-1 -right-1 w-8 h-8 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-900">
+          <HeroAvatar src={profile.avatarImage} size={96} exp={heroExp} setExp={setHeroExp} onOpenViewer={() => setAvatarOpen(true)} onNoPhoto={onTriggerPhoto}
+            extra={<button onClick={(e) => { e.stopPropagation(); onTriggerPhoto(); }} aria-label="Сменить фото" className="absolute w-8 h-8 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-900" style={heroExp ? { right: 14, bottom: 14, zIndex: 4 } : { right: -4, bottom: -4, zIndex: 4 }}>
               <IconCamera className="w-3.5 h-3.5 text-slate-300" />
-            </button>
-          </div>
+            </button>}>
+            <AvatarFrame frameId={profile.frameId} accent={accent} size={96}>
+              {profile.avatarImage ? (
+                <img src={profile.avatarImage} alt="" className="w-24 h-24 rounded-full object-cover" />
+              ) : (
+                <div className="w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium font-display"
+                  style={{ background: accentGradient(accent) }}>
+                  {getInitials(profile.name)}
+                </div>
+              )}
+            </AvatarFrame>
+          </HeroAvatar>
           {avatarOpen && profile.avatarImage && (
             <AvatarViewer src={profile.avatarImage} title={profile.name} onClose={() => setAvatarOpen(false)} actions={[
               { label: "Изменить фото", onClick: () => { setAvatarOpen(false); onTriggerPhoto(); } },
@@ -3916,7 +4089,7 @@ function SettingsScreen({
             ]} />
           )}
 
-          <p className="font-display text-lg font-semibold mt-3 max-w-full flex items-center justify-center gap-1.5 flex-wrap px-6">
+          <p className="font-display text-lg font-semibold mt-3 max-w-full flex items-center justify-center gap-1.5 flex-wrap px-6" style={heroNameStyle(heroExp)}>
             {profile.statusEmoji && <span className="text-lg">{profile.statusEmoji}</span>}
             <ContactBadges
               chatId="me"
@@ -6334,6 +6507,7 @@ function ContactProfileScreen({
 }) {
   const t = useT();
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [heroExp, setHeroExp] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [ratingOpen, setRatingOpen] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
@@ -6399,28 +6573,30 @@ function ContactProfileScreen({
       <div className="flex-1 overflow-y-auto pb-8">
         <div className="relative isolate flex flex-col items-center pt-8 pb-5 px-4 text-center">
           {chat.worn && !chat.deleted && <NftProfileBg gift={chat.worn} />}
-          <div className="relative w-24 h-24 mb-3">
-            {chat.deleted ? (
+          {chat.deleted ? (
+            <div className="relative w-24 h-24 mb-3">
               <div className="w-24 h-24 rounded-full flex items-center justify-center bg-slate-700">
                 <IconUser className="w-9 h-9 text-slate-400" />
               </div>
-            ) : (
-              <button onClick={() => (chat.avatar ? setAvatarOpen(true) : notify && notify("У пользователя нет фото"))} className={"w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
+            </div>
+          ) : (
+            <HeroAvatar src={chat.avatar} size={96} mb={12} exp={heroExp} setExp={setHeroExp} onOpenViewer={() => setAvatarOpen(true)} onNoPhoto={() => notify && notify("У пользователя нет фото")}
+              extra={chat.secret ? (
+                <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-slate-900 border-2 border-slate-950 flex items-center justify-center" style={{ zIndex: 4 }}>
+                  <IconLock className="w-3.5 h-3.5 text-sky-400" />
+                </span>
+              ) : null}>
+              <div className={"w-24 h-24 rounded-full flex items-center justify-center text-white text-3xl font-medium " + avatarColorFor(chat)} style={avatarStyle(chat)}>
                 {avatarLetter(chat)}
-              </button>
-            )}
-            {avatarOpen && chat.avatar && (
-              <AvatarViewer src={chat.avatar} title={chat.name} onClose={() => setAvatarOpen(false)} actions={[
-                { label: "Сохранить в галерею", onClick: () => notify && notify(saveImageToDevice(chat.avatar, "novagram-" + String(chat.username || chat.name || "avatar").replace(/[^\w-]/g, "")) ? "Фото сохранено" : "Не удалось сохранить") },
-                { label: "Поделиться", onClick: () => shareImage(chat.avatar, notify) },
-              ]} />
-            )}
-            {chat.secret && !chat.deleted && (
-              <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-slate-900 border-2 border-slate-950 flex items-center justify-center">
-                <IconLock className="w-3.5 h-3.5 text-sky-400" />
-              </span>
-            )}
-          </div>
+              </div>
+            </HeroAvatar>
+          )}
+          {avatarOpen && chat.avatar && (
+            <AvatarViewer src={chat.avatar} title={chat.name} onClose={() => setAvatarOpen(false)} actions={[
+              { label: "Сохранить в галерею", onClick: () => notify && notify(saveImageToDevice(chat.avatar, "novagram-" + String(chat.username || chat.name || "avatar").replace(/[^\w-]/g, "")) ? "Фото сохранено" : "Не удалось сохранить") },
+              { label: "Поделиться", onClick: () => shareImage(chat.avatar, notify) },
+            ]} />
+          )}
           {chat.deleted ? (
             <React.Fragment>
               <p className="text-slate-400 text-lg font-semibold italic">{chatDisplayName(chat, t)}</p>
@@ -6428,7 +6604,7 @@ function ContactProfileScreen({
             </React.Fragment>
           ) : (
             <React.Fragment>
-              <p className="text-white text-lg font-semibold flex items-center justify-center flex-wrap gap-0.5 px-4">
+              <p className="text-white text-lg font-semibold flex items-center justify-center flex-wrap gap-0.5 px-4" style={heroNameStyle(heroExp)}>
                 <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="lg" onShowInfo={onShowBadgeInfo} worn={chat.worn} />
               </p>
               {chat.remoteId && (chat.rating == null || chat.rating >= 0) && (

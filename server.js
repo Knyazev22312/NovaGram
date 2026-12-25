@@ -369,7 +369,7 @@ const server = http.createServer(async (req, res) => {
       if (b.gifts !== undefined) {
         let gj = null; try { gj = typeof b.gifts === "string" ? JSON.parse(b.gifts) : b.gifts; } catch (e) {}
         const arr = gj && Array.isArray(gj.list) ? gj.list.slice(0, 60) : [];
-        const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50 };
+        const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, angel: 50 };
         const out = [];
         for (const x of arr) { const g = cleanGift(JSON.stringify(x || {})); if (g && (validNft(g) || (g.id in PRICES && !g.crafted))) out.push(g); }
         me.gifts = out; me.giftPins = Math.max(0, Math.min(out.length, Math.floor(Number(gj && gj.pins) || 0)));
@@ -507,7 +507,7 @@ const server = http.createServer(async (req, res) => {
         let g = cleanGift(content);
         if (!g) return send(res, 400, { error: "Неверный подарок" });
         if (!isOwner) {   // regular users can only send the six ordinary gifts at their real prices - no forged NFTs
-          const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50 };
+          const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, angel: 50 };
           if (!(g.id in PRICES)) return send(res, 400, { error: "Этот подарок отправить нельзя" });
           g = Object.assign({}, g, { price: PRICES[g.id], crafted: false, variant: "", model: "", backdrop: null, pattern: null, num: 0, origin: "", modelPerm: 0, backdropPerm: 0, patternPerm: 0 });
         }

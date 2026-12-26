@@ -5,6 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <script>
+  // iOS-style button press for every <button> / [role=button]
+  (function () {
+    var cur = null, MIN_HOLD = 160;
+    function target(el) { var b = el && el.closest && el.closest('button, [role="button"]'); return b && !b.disabled && !b.hasAttribute('data-nopress') ? b : null; }
+    function apply(st) {
+      if (st.on || st.dead) return; var b = st.b, r = st.r; st.on = true; st.t0 = Date.now();
+      var cs = getComputedStyle(b); if (cs.position === 'static') { st.pos = b.style.position; b.style.position = 'relative'; st.fixedPos = true; }
+      var big = Math.max(r.width, r.height);
+      b.style.setProperty('--ps', String(Math.min(1.14, 1 + 22 / big)));
+      b.style.setProperty('--px', (st.x - r.left) + 'px'); b.style.setProperty('--py', (st.y - r.top) + 'px');
+      b.classList.add('np-t'); b.setAttribute('data-press', '1');
+    }
+    function release(st) {
+      clearTimeout(st.timer); if (st.dead) return; st.dead = true; if (!st.on) { if (st.late) { st.dead = false; apply(st); st.dead = true; } else return; }
+      var wait = Math.max(0, MIN_HOLD - (Date.now() - st.t0)), b = st.b;
+      setTimeout(function () {
+        b.removeAttribute('data-press'); b.style.removeProperty('--tx'); b.style.removeProperty('--ty'); b.classList.remove('np-drag');
+        setTimeout(function () { b.classList.remove('np-t'); b.style.removeProperty('--ps'); if (st.fixedPos) b.style.position = st.pos || ''; }, 520);
+      }, wait);
+    }
+    document.addEventListener('pointerdown', function (e) {
+      if (e.button > 0) return; var b = target(e.target); if (!b) return;
+      var r = b.getBoundingClientRect(); if (r.width * r.height > 90000 || r.height > 220 || r.width < 8) return;
+      if (cur) release(cur);
+      var st = { b: b, r: r, x: e.clientX, y: e.clientY, id: e.pointerId, on: false, dead: false, late: true };
+      cur = st; st.timer = setTimeout(function () { apply(st); }, 40);
+    }, true);
+    document.addEventListener('pointermove', function (e) {
+      var st = cur; if (!st || st.dead || e.pointerId !== st.id) return; st.x = e.clientX; st.y = e.clientY;
+      if (!st.on) { if (Math.abs(e.clientX - st.r.left - st.r.width / 2) > st.r.width + 30 || Math.abs(e.clientY - st.r.top - st.r.height / 2) > st.r.height + 30) { st.late = false; release(st); } return; }
+      var b = st.b, r = st.r, dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      b.classList.add('np-drag');
+      b.style.setProperty('--tx', (8 * Math.tanh(dx / 90)).toFixed(2) + 'px'); b.style.setProperty('--ty', (6 * Math.tanh(dy / 90)).toFixed(2) + 'px');
+      b.style.setProperty('--px', (e.clientX - r.left) + 'px'); b.style.setProperty('--py', (e.clientY - r.top) + 'px');
+    }, true);
+    function up(e) { var st = cur; if (!st || e.pointerId !== st.id) return; cur = null; if (e.type === 'pointercancel') st.late = false; release(st); }
+    document.addEventListener('pointerup', up, true); document.addEventListener('pointercancel', up, true);
+  })();
+</script>
+<script>
   // no pinch / double-tap zoom anywhere
   ["gesturestart","gesturechange","gestureend"].forEach(function(e){document.addEventListener(e,function(ev){ev.preventDefault();},{passive:false});});
   document.addEventListener("touchmove",function(ev){if(ev.touches&&ev.touches.length>1)ev.preventDefault();},{passive:false});
@@ -117,6 +157,14 @@
   .animate-aurora-b { animation: auroraDriftB 11s ease-in-out infinite; }
   .animate-pulse-glow { animation: pulseGlow 2.4s ease-in-out infinite; }
   .animate-toast-in { animation: toastIn 0.25s ease-out; }
+  /* iOS-style press: the button grows under the finger, follows it on a spring, light spot under the touch */
+  button[data-press], [role="button"][data-press] { --tw-scale-x: 1 !important; --tw-scale-y: 1 !important; scale: var(--ps, 1); translate: var(--tx, 0px) var(--ty, 0px); letter-spacing: -0.02em; }
+  .np-t { transition: scale .5s cubic-bezier(.34,1.56,.64,1), translate .5s cubic-bezier(.34,1.56,.64,1), letter-spacing .2s !important; }
+  .np-t.np-drag { transition: scale .22s cubic-bezier(.34,1.56,.64,1), translate .08s linear, letter-spacing .2s !important; }
+  button[data-press]::after, [role="button"][data-press]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2;
+    background: radial-gradient(circle at var(--px, 50%) var(--py, 50%), rgba(255,255,255,.30), rgba(255,255,255,0) 150px);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.32), inset 0 1px 6px rgba(255,255,255,.18); }
+  @media (prefers-reduced-motion: reduce) { button[data-press] { scale: 1; translate: 0 0; } }
 .hr-svg{width:100%;height:100%;display:block;overflow:visible}
 .hr-on .hr-beat{transform-origin:100px 100px;animation:hrBeat 4.6s ease-in-out infinite}
 .hr-on .hr-ribbon{transform-origin:100px 108px;animation:hrRib 4.6s ease-in-out infinite}

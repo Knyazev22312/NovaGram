@@ -134,6 +134,9 @@
   @keyframes craftSpinAura { from { transform: translate(-50%, -50%) rotate(0deg); } to { transform: translate(-50%, -50%) rotate(360deg); } }
   .craft-aura { background: conic-gradient(from 0deg, rgba(124,58,237,.0), rgba(167,139,250,.75), rgba(56,189,248,.55), rgba(124,58,237,.0), rgba(192,132,252,.7), rgba(124,58,237,.0)); filter: blur(26px); animation: craftSpinAura 5s linear infinite; }
   .craft-beam { width: 38px; height: 14px; border-radius: 9999px; background: linear-gradient(90deg, rgba(103,232,249,.85), rgba(103,232,249,0)); filter: blur(5px); }
+  @keyframes crTw { 0%, 100% { opacity: .1; transform: scale(.5); } 50% { opacity: .85; transform: scale(1); } }
+  .cr-star { animation: crTw 2.6s ease-in-out infinite; filter: drop-shadow(0 0 1.5px rgba(255,255,255,.7)); }
+  .craft-win { background-image: linear-gradient(90deg, #fde68a, #fff7d6, #f9a8d4, #fde68a); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; filter: drop-shadow(0 0 10px rgba(250,204,21,.45)); animation: craftLabel 3.2s linear infinite; }
   @keyframes craftLabel { 0% { background-position: 0% 50%; } 100% { background-position: 250% 50%; } }
   .craft-label { font-weight: 800; letter-spacing: .4px; background: linear-gradient(90deg, #fde68a, #f9a8d4, #67e8f9, #a7f3d0, #fde68a); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: craftLabel 3s linear infinite; }
   .craft-label-pill { background: rgba(12, 8, 32, .78); box-shadow: 0 0 10px rgba(167, 139, 250, .55); backdrop-filter: blur(2px); }
@@ -245,7 +248,7 @@
     animation: bgFlow 6s ease infinite;
   }
   @media (prefers-reduced-motion: reduce) {
-    .animate-aurora-a, .animate-aurora-b, .animate-pulse-glow, .animate-toast-in, .shimmer-text, .shimmer-bg, .heart-burst-anim, .sticker-pop, .craft-label, .perm-neon, .craft-fly, .craft-burst, .craft-twinkle, .craft-aura, .gift-float, .gift-sprite, .gift-shine, .dice-roll, .user-grad, .official-shimmer, .lottie-pop, .card-in, .card-fade {
+    .animate-aurora-a, .animate-aurora-b, .animate-pulse-glow, .animate-toast-in, .shimmer-text, .shimmer-bg, .heart-burst-anim, .sticker-pop, .craft-label, .craft-win, .cr-star, .perm-neon, .craft-fly, .craft-burst, .craft-twinkle, .craft-aura, .gift-float, .gift-sprite, .gift-shine, .dice-roll, .user-grad, .official-shimmer, .lottie-pop, .card-in, .card-fade {
       animation: none !important;
     }
   }
@@ -1267,6 +1270,7 @@ const GIFTS = [
   { id: "rose", name: "Роза", icon: "🌹", price: 25, bg: "from-red-600 to-rose-900", c1: "#ef4444", c2: "#7f1d1d" },
   { id: "bouquet", name: "Букет", icon: "💐", price: 50, bg: "from-fuchsia-500 to-pink-700", c1: "#e879f9", c2: "#86198f" },
   { id: "wine", name: "Бутылка вина", icon: "🍾", price: 50, bg: "from-emerald-600 to-green-900", c1: "#34d399", c2: "#064e3b" },
+  { id: "rocket", name: "Ракета", icon: "🚀", price: 50, bg: "from-indigo-600 to-slate-900", c1: "#6366f1", c2: "#1e1b4b" },
   { id: "angel", name: "Новогодний Мишка", icon: "🧸", price: 50, bg: "from-sky-600 to-slate-900", c1: "#3d6f8f", c2: "#14242f" },
 ];
 // NFT: the only collectible. "Original" is the plain (not upgraded) trophy; Gold / Silver / Bronze are the upgraded models.
@@ -1307,6 +1311,19 @@ function mintTrophyNft(variant, num, opts) {
 }
 // Looping gift animations: sprite sheets served from /anims/<id>.webp (n frames in a row, played forward and back).
 const GIFT_ANIMS = {"teddy": {"n": 68, "dur": 5.67}, "box": {"n": 60, "dur": 5.0}, "rose": {"n": 104, "dur": 8.67}, "bouquet": {"n": 64, "dur": 5.33}};
+// Official Lottie files for the ordinary gifts (/anims/gift_<id>.json; angel: /anims/angel.json).
+// still = rest frame (fraction of the animation) used on small cards, cx/cy = centre and w/h = size of the artwork at that frame
+// (fractions of the 512 canvas, measured from the files) -> GiftArt shifts/scales each one so the picture sits exactly in the middle of the card.
+const GIFT_LOTTIE = {
+  heart:   { key: "gift_heart",   still: 0.92, cx: 0.502, cy: 0.502, w: 0.98,  h: 0.941 },
+  teddy:   { key: "gift_teddy",   still: 0.60, cx: 0.5,   cy: 0.496, w: 0.992, h: 0.828 },
+  box:     { key: "gift_box",     still: 0.90, cx: 0.502, cy: 0.543, w: 0.793, h: 0.82 },
+  rose:    { key: "gift_rose",    still: 0.95, cx: 0.508, cy: 0.504, w: 0.672, h: 0.844 },
+  bouquet: { key: "gift_bouquet", still: 0.20, cx: 0.576, cy: 0.576, w: 0.746, h: 0.777 },
+  wine:    { key: "gift_wine",    still: 0.30, cx: 0.523, cy: 0.475, w: 0.32,  h: 0.746 },
+  rocket:  { key: "gift_rocket",  still: 0.98, cx: 0.512, cy: 0.502, w: 0.812, h: 0.793 },
+  angel:   { key: "angel",        still: 0.98, cx: 0.506, cy: 0.553, w: 0.871, h: 0.879 },
+};
 const ANIM_STATE = {};
 const ANIM_WAIT = {};
 function animBase() {
@@ -1475,7 +1492,7 @@ function HeartGift({ style, animated }) {
 
 const NFT_CACHE = {};
 function loadNftData(variant) {
-  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
+  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^gift_/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
   return NFT_CACHE[variant];
 }
 function NftAnim({ variant, style, fallback, animated, still }) {
@@ -1609,6 +1626,24 @@ function CornerSash({ side, S, t, bg, glow, children }) {
   );
 }
 
+// "crafted" label (top-left of a crafted NFT card) with tiny twinkling 4-point stars, like the sparkles on the price pill in the market.
+const CRAFT_STARS = [[-3, 1, 2.6, 0], [10, 17, 2, 600], [24, -3, 2.2, 1200], [40, 18, 2.4, 300], [56, -4, 2, 900], [72, 18, 2.8, 1500], [88, -3, 2.2, 200], [104, 14, 2.4, 1800], [100, 2, 1.8, 1000]];
+function CraftedTag({ big }) {
+  const k = big ? 1 : 0.68;
+  return (
+    <div className="absolute pointer-events-none" style={{ left: big ? 9 : 4, top: big ? 9 : 4 }}>
+      <span className="relative inline-block rounded-full text-white font-semibold" style={{ fontSize: big ? 11 : 7.5, lineHeight: 1, padding: big ? "4px 9px" : "2.5px 6px", background: "rgba(8,10,25,.45)", border: "1px solid rgba(255,255,255,.16)", textShadow: "0 1px 2px rgba(0,0,0,.5)", letterSpacing: big ? 0.3 : 0.1 }}>
+        crafted
+        {CRAFT_STARS.map((st, i) => (
+          <svg key={i} className="cr-star absolute" viewBox="-5 -5 10 10" style={{ left: (st[0] * k) + "%", top: Math.round(st[1] * k) + "px", marginLeft: -st[2] * k, width: st[2] * 2 * k, height: st[2] * 2 * k, animationDelay: st[3] + "ms", overflow: "visible" }}>
+            <path d="M0,-5 Q.7,-.7 5,0 Q.7,.7 0,5 Q-.7,.7 -5,0 Q-.7,-.7 0,-5Z" fill="#fff" />
+          </svg>
+        ))}
+      </span>
+    </div>
+  );
+}
+
 function GiftArt({ gift, size, tag, preview, animate }) {
   const g = normalizeGift(gift);
   const animReady = useAnimReady(g.id);
@@ -1630,13 +1665,20 @@ function GiftArt({ gift, size, tag, preview, animate }) {
         {g.variant ? (
           <NftAnim variant={g.variant} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
             fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : tiny ? 26 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
-        ) : g.id === "angel" ? (
-          tiny ? <AngelBear style={{ width: "80%" }} /> : (
-            <NftAnim variant="angel" animated={big} still={0.98} style={{ width: big ? "88%" : "86%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
-              fallback={<AngelBear animated={big} style={{ width: big ? "84%" : "80%", marginBottom: big ? "9%" : 0 }} />} />
-          )
+        ) : GIFT_LOTTIE[g.id] && !tiny ? (() => {
+          const m = GIFT_LOTTIE[g.id];
+          // fit the artwork to ~72% of the card (66% in the big view, which has a caption strip) and move its centre to the card centre
+          const sc = Math.min(1.3, (big ? 0.66 : 0.72) / Math.max(m.w, m.h));
+          const tf = "translate(" + ((0.5 - m.cx) * 100).toFixed(2) + "%," + (((0.5 - m.cy) * 100) - (big ? 3 : 0)).toFixed(2) + "%) scale(" + sc.toFixed(3) + ")";
+          const fb = g.id === "angel" ? <AngelBear animated={big} style={{ width: big ? "84%" : "80%", marginBottom: big ? "9%" : 0 }} />
+            : g.id === "heart" ? <HeartGift animated={big} style={{ width: big ? "74%" : "72%", marginBottom: big ? "9%" : 0 }} />
+            : GIFT_ANIMS[g.id] && animReady ? <GiftSprite id={g.id} style={{ width: big ? "80%" : "76%", marginBottom: big ? "9%" : 0 }} />
+            : <span className="gift-float leading-none" style={{ fontSize: big ? 76 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>;
+          return <NftAnim variant={m.key} animated={big} still={m.still} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", transformOrigin: (m.cx * 100) + "% " + (m.cy * 100) + "%", transform: tf }} fallback={fb} />;
+        })() : g.id === "angel" ? (
+          <AngelBear style={{ width: "80%" }} />
         ) : g.id === "heart" ? (
-          <HeartGift animated={!tiny} style={{ width: big ? "74%" : "72%", marginBottom: big ? "9%" : 0 }} />
+          <HeartGift animated={false} style={{ width: "72%" }} />
         ) : GIFT_ANIMS[g.id] && animReady ? (
           <GiftSprite id={g.id} style={{ width: big ? "80%" : "76%", marginBottom: big ? "9%" : 0 }} />
         ) : (
@@ -1652,12 +1694,7 @@ function GiftArt({ gift, size, tag, preview, animate }) {
           </span>
         </CornerSash>
       )}
-      {showCraftSash && (
-        <CornerSash side="left" S={big ? 124 : 34} t={big ? 17 : 7}
-          bg="linear-gradient(90deg, rgba(12,8,32,.6), rgba(12,8,32,.9), rgba(12,8,32,.6))" glow>
-          <span className="craft-label" style={{ fontSize: big ? 9.5 : 4, letterSpacing: big ? 0.3 : 0 }}>СКРАФЧЕННЫЙ</span>
-        </CornerSash>
-      )}
+      {showCraftSash && <CraftedTag big={big} />}
       {tag ? (
         <span className="absolute top-1.5 right-1.5 text-[10px] font-bold text-white px-1.5 py-0.5 rounded-full" style={{ background: "rgba(0,0,0,.38)" }}>{tag}</span>
       ) : null}
@@ -5374,11 +5411,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
           {phase === "result" && result && (
             result.success ? (
               <React.Fragment>
-                <div className="absolute flex flex-col items-center gap-0.5" style={{ left: "calc(50% - 20px)", top: 2, width: 40 }}>
-                  <GiftBoxGlyph broken={false} size={30} />
-                  <span className="text-[11px] font-extrabold tracking-wide" style={{ color: "#fde68a", textShadow: "0 0 10px rgba(250,204,21,.8)" }}>УСПЕХ</span>
-                </div>
-                <div className="absolute" style={{ left: "calc(50% - 64px)", top: 38, width: 128 }}>
+                <div className="absolute" style={{ left: "calc(50% - 64px)", top: 20, width: 128 }}>
                   <div className="sticker-pop w-full"><GiftArt gift={result.inst} size="lg" animate /></div>
                 </div>
               </React.Fragment>
@@ -5439,7 +5472,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
             <React.Fragment>
               {result.success ? (
                 <React.Fragment>
-                  <p className="text-lg font-bold mt-4" style={{ color: "#fde68a" }}>Подарок изготовлен!</p>
+                  <p className="craft-win text-[26px] font-extrabold mt-3 leading-tight">Крафт удался!</p>
                   <p className="text-[12px] text-slate-200 mt-1">{result.inst.name} #{result.inst.num}{result.inst.supply ? " из " + result.inst.supply : ""}</p>
                   <p className="text-[11px] text-slate-400 mt-0.5">{demo ? "Демо-режим: подарок не добавлен в профиль" : "Добавлен в ваши подарки"}</p>
                 </React.Fragment>

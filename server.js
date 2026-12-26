@@ -125,11 +125,15 @@ function cleanGift(raw) {
     backdrop: g.backdrop ? { name: str(g.backdrop.name, 30), c1: str(g.backdrop.c1, 9), c2: str(g.backdrop.c2, 9) } : null,
     model: str(g.model, 20), pattern: g.pattern ? { name: str(g.pattern.name, 30), emoji: str(g.pattern.emoji, 8) } : null,
     modelPerm: n(g.modelPerm, 0, 100), backdropPerm: n(g.backdropPerm, 0, 3), patternPerm: n(g.patternPerm, 0, 3),
-    variant: str(g.variant, 12), origin: str(g.origin, 12), comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
+    variant: str(g.variant, 24).replace(/[^a-z0-9_]/g, ""), origin: str(g.origin, 12), comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
   };
 }
 const NFT_VARIANTS = ["original", "gold", "silver", "bronze"];
-const validNft = (g) => !!g && g.id === "trophy" && g.crafted && NFT_VARIANTS.includes(g.variant);
+const validNft = (g) => !!g && !!g.crafted && ((g.id === "trophy" && NFT_VARIANTS.includes(g.variant)) || (g.id === "dog" && /^[a-z0-9_]{1,24}$/.test(g.variant)));
+// Resistance Dog: limited collection, ONE shared counter for everybody (so the supply really runs out).
+const DOG_SUPPLY = 1000, DOG_PRICE = 100;
+function dogState() { db.dog = db.dog && typeof db.dog === "object" ? db.dog : { sold: 0, last: null }; return db.dog; }
+function dogInfo() { const d = dogState(); return { supply: DOG_SUPPLY, sold: d.sold, left: Math.max(0, DOG_SUPPLY - d.sold), price: DOG_PRICE, last: d.last }; }
 // Public showcase kept on the server too (so a gift shows in the profile right away, even if the receiver is offline).
 function showAdd(u, g) { if (!u || !g) return; u.gifts = Array.isArray(u.gifts) ? u.gifts : []; u.gifts.push(g); if (u.gifts.length > 60) u.gifts.shift(); }
 function showDel(u, id, crafted, variant, num) {
@@ -249,6 +253,12 @@ const server = http.createServer(async (req, res) => {
       if (limited("mkt:" + me.id, 40, 60000)) return send(res, 429, { error: "too many requests" });
       db.market = Array.isArray(db.market) ? db.market : [];
       return send(res, 200, { items: db.market.slice(-300).reverse().map((l) => ({ id: l.id, seller: l.seller, sellerName: l.sellerName, gift: l.gift, cur: l.cur, price: l.price, ts: l.ts, mine: l.seller === me.id })) });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/dog") {
+      const me = userByToken(url.searchParams.get("token")); if (!me) return send(res, 401, { error: "bad token" });
+      if (limited("dog:" + me.id, 60, 60000)) return send(res, 429, { error: "too many requests" });
+      return send(res, 200, dogInfo());
     }
 
     if (req.method !== "POST") return send(res, 404, { error: "not found" });
@@ -404,7 +414,7 @@ const server = http.createServer(async (req, res) => {
       let payload = null;
       if (kind === "stars" || kind === "gram") { const d = Math.round(Number(b.amount) || 0); if (!d || Math.abs(d) > 1e9) return send(res, 400, { error: "Неверная сумма" }); payload = { kind, amount: d }; }
       else if (kind === "gift") { const g = cleanGift(JSON.stringify(b.gift || {})); if (!g) return send(res, 400, { error: "Неверный подарок" }); payload = { kind, gift: g }; showAdd(target, g); }
-      else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 12) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); showDel(target, payload.giftId, payload.nft, payload.variant, 0); }
+      else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 24) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); showDel(target, payload.giftId, payload.nft, payload.variant, 0); }
       else return send(res, 400, { error: "Неизвестное действие" });
       const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to: t, type: "grant", content: JSON.stringify(payload), ts: Date.now() };
       (db.inbox[t] = db.inbox[t] || []).push(m);
@@ -463,7 +473,7 @@ const server = http.createServer(async (req, res) => {
         if (cur === "stars" && price < 200) return send(res, 400, { error: "Минимальная цена — 200 ⭐" });
         if (cur === "gram" && price < 7) return send(res, 400, { error: "Минимальная цена — 7 GRAM" });
         if (db.market.filter((l) => l.seller === me.id).length >= 30) return send(res, 400, { error: "Не больше 30 лотов" });
-        if (db.market.some((l) => l.seller === me.id && l.gift.variant === g.variant && l.gift.num === g.num && g.num)) return send(res, 400, { error: "Этот NFT уже на маркете" });
+        if (db.market.some((l) => l.seller === me.id && l.gift.id === g.id && l.gift.variant === g.variant && l.gift.num === g.num && g.num)) return send(res, 400, { error: "Этот NFT уже на маркете" });
         g.fromName = ""; 
         const l = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), seller: me.id, sellerName: me.name, gift: g, cur, price, ts: Date.now() };
         showDel(me, g.id, true, g.variant, g.num);
@@ -485,6 +495,7 @@ const server = http.createServer(async (req, res) => {
       db.market.splice(i, 1);
       const seller = db.users[l.seller];
       showAdd(me, Object.assign({}, l.gift, { fromName: l.sellerName }));
+      if (l.gift.id === "dog") dogState().last = { ts: Date.now(), price: l.price, cur: l.cur };
       const net = l.cur === "stars" ? Math.floor(l.price * 0.95) : cutAmt(l.price * 0.95);
       queueGrant(me.id, seller || me, { kind: "gift", gift: Object.assign({}, l.gift, { fromName: l.sellerName }), fromName: l.sellerName, note: "Вы купили NFT «" + l.gift.name + " #" + l.gift.num + "»" });
       if (seller) queueGrant(seller.id, me, { kind: l.cur, amount: net, label: "Продажа NFT на маркете", note: "Ваш NFT «" + l.gift.name + " #" + l.gift.num + "» купили: +" + net + (l.cur === "stars" ? " ⭐" : " GRAM") });
@@ -521,6 +532,31 @@ const server = http.createServer(async (req, res) => {
       save();
       const delivered = push(to, "message", m);
       return send(res, 200, { ok: true, id: m.id, delivered, ts: m.ts });
+    }
+
+    if (url.pathname === "/api/dog/buy") {   // buy one Resistance Dog (Original) for yourself or send it to somebody; the server hands out the number
+      if (limited("dogbuy:" + me.id, 10, 60000)) return send(res, 429, { error: "Слишком быстро" });
+      const d = dogState();
+      if (d.sold >= DOG_SUPPLY) return send(res, 409, { error: "Resistance Dog распродан", ...dogInfo() });
+      const to = String(b.to || "").replace(/\D/g, "");
+      let target = null;
+      if (to && to !== me.id) { target = db.users[to]; if (!target || db.revoked.includes(to)) return send(res, 404, { error: "Пользователь не найден" }); }
+      d.sold += 1;
+      const anonymous = !!b.anonymous;
+      const g = cleanGift(JSON.stringify({ id: "dog", name: "Resistance Dog", icon: "🐶", price: DOG_PRICE, bg: "", num: d.sold, uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: true, anonymous, variant: "original",
+        comment: String(b.comment || "").slice(0, 100), fromName: me.name, date: new Date().toLocaleDateString("ru-RU") }));
+      d.last = { ts: Date.now(), price: DOG_PRICE, cur: "stars" };
+      let delivered = false, mid = null;
+      if (target) {
+        showAdd(target, g);
+        const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to, type: "gift", content: JSON.stringify(g), ts: Date.now() };
+        (db.inbox[to] = db.inbox[to] || []).push(m);
+        if (db.inbox[to].length > 500) db.inbox[to].shift();
+        mid = m.id;
+        save();
+        delivered = push(to, "message", m);
+      } else save();
+      return send(res, 200, { ok: true, gift: g, id: mid, delivered, ...dogInfo() });
     }
 
     if (url.pathname === "/api/support") {   // "Отправить сообщение администрации?" -> Да: lands in the owner's inbox as a normal chat message from this user

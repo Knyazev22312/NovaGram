@@ -1283,32 +1283,48 @@ const NFT_MODELS = [
   { id: "bronze", name: "Bronze", permille: 500, color: "#d97706" },
 ];
 const NFT_VARIANTS = [{ id: "original", name: "Original", color: "#94a3b8" }, ...NFT_MODELS];
-const ALL_GIFT_DEFS = [...GIFTS, NFT_TROPHY];
+// Resistance Dog: second NFT collection. "Original" is bought in the gift shop (limited supply, counted ON THE SERVER for everybody);
+// upgrading (2500 ⭐) rolls one of the models. permille = rarity weight from models.json. Only models that have /anims/dog_<id>.json are listed:
+// to add a model, put dog_<id>.json into the anims folder and add one line here.
+const DOG_SUPPLY = 1000, DOG_PRICE =2000, DOG_UPGRADE_COST = 2500;
+const NFT_DOG = { id: "dog", name: "Resistance Dog", icon: "🐶", price: DOG_PRICE, bg: "from-slate-600 to-slate-900", nft: true };
+const DOG_MODELS = [
+  { id: "loki", name: "Loki", permille: 4, color: "#a3e635" },
+  { id: "hacker", name: "Hacker", permille: 13, color: "#38bdf8" },
+  { id: "emerald", name: "Emerald", permille: 3, color: "#34d399" },
+];
+function nftColl(id) { return id === "dog" ? { def: NFT_DOG, models: DOG_MODELS, upgrade: DOG_UPGRADE_COST } : { def: NFT_TROPHY, models: NFT_MODELS, upgrade: 25 }; }
+function nftKey(g) { return g && g.id === "dog" ? "dog_" + g.variant : (g && g.variant); }   // key of the Lottie file of an NFT
+const ALL_GIFT_DEFS = [...GIFTS, NFT_TROPHY, NFT_DOG];
 const NFT_ORIGINAL_BD = { name: "Graphite", c1: "#64748b", c2: "#0f172a" };
-function rollTrophyModel() {
-  if (!NFT_MODELS.length) return "original";
-  const tot = NFT_MODELS.reduce((a, m) => a + m.permille, 0);
+function rollNftModel(cid) {
+  const ms = nftColl(cid).models;
+  if (!ms.length) return "original";
+  const tot = ms.reduce((a, m) => a + m.permille, 0);
   let r = Math.random() * tot;
-  for (const m of NFT_MODELS) { if ((r -= m.permille) < 0) return m.id; }
-  return NFT_MODELS[NFT_MODELS.length - 1].id;
+  for (const m of ms) { if ((r -= m.permille) < 0) return m.id; }
+  return ms[ms.length - 1].id;
 }
-function mintTrophyNft(variant, num, opts) {
+function rollTrophyModel() { return rollNftModel("trophy"); }
+function mintNft(cid, variant, num, opts) {
+  const c = nftColl(cid);
   const o = opts || {};
-  const v = NFT_MODELS.some((m) => m.id === variant) ? variant : "original";
+  const v = c.models.some((m) => m.id === variant) ? variant : "original";
   const inst = {
-    ...NFT_TROPHY, crafted: true, variant: v, num: num || 1,
+    ...c.def, crafted: true, variant: v, num: num || 1,
     uid: Date.now() + "-" + Math.floor(Math.random() * 1e6),
     comment: "", anonymous: false, fromName: o.fromName || "NovaGram", origin: o.origin || "",
     date: new Date().toLocaleDateString("ru-RU"),
   };
   if (v !== "original") {
-    const m = NFT_MODELS.find((x) => x.id === v);
+    const m = c.models.find((x) => x.id === v);
     inst.model = m.name; inst.modelPerm = m.permille / 10;
     inst.backdrop = giftPick(GIFT_BACKDROPS); inst.backdropPerm = giftPick(GIFT_PERMS);
     inst.pattern = giftPick(GIFT_PATTERNS); inst.patternPerm = giftPick(GIFT_PERMS);
   }
   return inst;
 }
+function mintTrophyNft(variant, num, opts) { return mintNft("trophy", variant, num, opts); }
 // Looping gift animations: sprite sheets served from /anims/<id>.webp (n frames in a row, played forward and back).
 const GIFT_ANIMS = {"teddy": {"n": 68, "dur": 5.67}, "box": {"n": 60, "dur": 5.0}, "rose": {"n": 104, "dur": 8.67}, "bouquet": {"n": 64, "dur": 5.33}};
 // Official Lottie files for the ordinary gifts (/anims/gift_<id>.json; angel: /anims/angel.json).
@@ -1316,7 +1332,7 @@ const GIFT_ANIMS = {"teddy": {"n": 68, "dur": 5.67}, "box": {"n": 60, "dur": 5.0
 // (fractions of the 512 canvas, measured from the files) -> GiftArt shifts/scales each one so the picture sits exactly in the middle of the card.
 const GIFT_LOTTIE = {
   heart:   { key: "gift_heart",   still: 0.92, cx: 0.502, cy: 0.502, w: 0.98,  h: 0.941 },
-  teddy:   { key: "gift_teddy",   still: 0.60, cx: 0.5,   cy: 0.496, w: 0.992, h: 0.828 },
+  teddy:   { key: "gift_teddy",   still: 0.98, cx: 0.5,   cy: 0.484, w: 0.836, h: 0.852 },
   box:     { key: "gift_box",     still: 0.90, cx: 0.502, cy: 0.543, w: 0.793, h: 0.82 },
   rose:    { key: "gift_rose",    still: 0.95, cx: 0.508, cy: 0.504, w: 0.672, h: 0.844 },
   bouquet: { key: "gift_bouquet", still: 0.20, cx: 0.576, cy: 0.576, w: 0.746, h: 0.777 },
@@ -1492,7 +1508,7 @@ function HeartGift({ style, animated }) {
 
 const NFT_CACHE = {};
 function loadNftData(variant) {
-  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^gift_/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
+  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^(gift_|dog_)/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
   return NFT_CACHE[variant];
 }
 function NftAnim({ variant, style, fallback, animated, still }) {
@@ -1551,7 +1567,7 @@ const GIFT_PERMS = [3, 3, 3, 2.5, 2.5, 2, 2, 1.5, 1.5, 1, 1, 0.8, 0.5, 0.3, 0.2,
 function isUltraRarePerm(p) { return typeof p === "number" && p < 0.3; }
 const GIFT_PATTERN_SPOTS = [[12,18],[50,8],[88,18],[6,50],[94,50],[14,82],[50,92],[86,82],[28,32],[72,32],[28,68],[72,68]];
 
-function giftAllowed(g) { return !!g && ALL_GIFT_DEFS.some((x) => x.id === g.id) && (g.id === "trophy" ? !!g.crafted : !g.crafted); }
+function giftAllowed(g) { return !!g && ALL_GIFT_DEFS.some((x) => x.id === g.id) && ((g.id === "trophy" || g.id === "dog") ? !!g.crafted : !g.crafted); }
 function giftHash(str) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h; }
 function giftPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
@@ -1566,7 +1582,7 @@ function normalizeGift(g) {
   }
   if (out.variant) {    // NFT trophy: "original" has no upgrades, the others carry a model with its rarity
     if (out.variant !== "original") {
-      const m = NFT_MODELS.find((x) => x.id === out.variant);
+      const m = nftColl(out.id).models.find((x) => x.id === out.variant);
       if (m) { out.model = m.name; out.modelPerm = m.permille / 10; }
       if (!out.backdrop) out.backdrop = GIFT_BACKDROPS[0];
       if (!out.pattern) out.pattern = GIFT_PATTERNS[0];
@@ -1603,6 +1619,7 @@ function mintGiftInstance(base, num, opts) {
 }
 function giftSoldTotal(g, sold) { return (g.initialSold || 0) + ((sold && sold[g.id]) || 0); }
 function giftTier(g) {
+  if (g.id === "dog" && g.variant) return g.variant === "original" ? "common" : (g.modelPerm || 99) <= 0.5 ? "legendary" : (g.modelPerm || 99) <= 1.5 ? "epic" : "common";
   if (g.variant) return g.variant === "gold" ? "legendary" : g.variant === "silver" ? "epic" : "common";
   if (!g.crafted) return "common";
   const m = Math.min(g.modelPerm || 99, g.backdropPerm || 99, g.patternPerm || 99);
@@ -1663,7 +1680,7 @@ function GiftArt({ gift, size, tag, preview, animate }) {
       ))}
       <div className="absolute inset-0 flex items-center justify-center">
         {g.variant ? (
-          <NftAnim variant={g.variant} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
+          <NftAnim variant={nftKey(g)} still={g.id === "dog" ? 0.9 : undefined} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
             fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : tiny ? 26 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
         ) : GIFT_LOTTIE[g.id] && !tiny ? (() => {
           const m = GIFT_LOTTIE[g.id];
@@ -1748,8 +1765,10 @@ function MarketPane({ accent, onLoad, onBuy, onCancel, starsBalance, gramBalance
   );
 }
 
-function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound, dailyInfo, gramBalance, onMarketLoad, onMarketBuy, onMarketCancel }) {
+function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound, dailyInfo, gramBalance, onMarketLoad, onMarketBuy, onMarketCancel, onDogInfo }) {
   const [tab, setTab] = useState("shop");
+  const [dogInfo, setDogInfo] = useState(null);
+  useEffect(() => { if (!onDogInfo) return; let dead = false; onDogInfo().then((d) => { if (!dead && d && !d.error) setDogInfo(d); }).catch(() => {}); return () => { dead = true; }; }, []);
   const people = chats.filter((c) => c.kind === "personal" && !c.bot);
   const selfChat = people.find((c) => c.saved);
   const [to, setTo] = useState(selfChat ? selfChat.id : (people[0] && people[0].id));
@@ -1824,32 +1843,66 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
                   <span className="text-amber-300 text-xs font-semibold">⭐ {g.price}</span>
                 </button>
               ))}
+              {(() => {
+                const dg = { ...NFT_DOG, crafted: true, variant: "original", num: 0, price: (dogInfo && dogInfo.price) || DOG_PRICE };
+                const left = dogInfo ? dogInfo.left : null, out = left === 0;
+                const pct = left == null ? 0 : left <= 0 ? 0 : Math.max(3, Math.min(100, left / DOG_SUPPLY * 100));
+                return (
+                  <button key="dog" onClick={() => setPicked(dg)} className="flex flex-col items-stretch rounded-2xl bg-slate-800/50 p-1.5 text-center hover:scale-[1.03] active:scale-95 transition-transform">
+                    <div className="relative">
+                      <GiftArt gift={dg} size="sm" preview />
+                      {out && <span className="absolute top-1.5 right-1.5 text-[10px] font-extrabold text-white px-1.5 py-0.5 rounded-md" style={{ background: "#ef4444", boxShadow: "0 1px 6px rgba(239,68,68,.6)" }}>Продано</span>}
+                      <div className="absolute bottom-2 inset-x-2 flex items-center gap-1.5">
+                        <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.22)" }}><div className="h-full rounded-full" style={{ width: pct + "%", background: "linear-gradient(90deg,#38bdf8,#7dd3fc)", transition: "width .5s" }} /></div>
+                        <span className="text-[10px] font-semibold text-white leading-none" style={{ textShadow: "0 1px 2px rgba(0,0,0,.6)" }}>{left == null ? "…" : left}</span>
+                      </div>
+                    </div>
+                    <span className="text-white text-[11px] font-medium truncate mt-1.5">{dg.name}</span>
+                    <span className="text-amber-300 text-xs font-semibold">{out ? "Продано" : "⭐ " + dg.price}</span>
+                  </button>
+                );
+              })()}
             </div>
           </React.Fragment>
         ) : (
           <div className="mt-4">
             <button onClick={() => setPicked(null)} className="text-xs text-slate-400 mb-2">‹ Другой подарок</button>
             <div className="w-44 mx-auto mb-3"><GiftArt gift={picked} size="lg" preview /></div>
+            {picked.id === "dog" && (
+              <div className="text-center mb-3">
+                <p className="text-xs text-slate-400">{dogInfo ? (dogInfo.left > 0 ? "Осталось " + dogInfo.left + " из " + dogInfo.supply : "Все " + dogInfo.supply + " проданы") : "Загружаем остаток…"}</p>
+              </div>
+            )}
+            {picked.id === "dog" && dogInfo && dogInfo.left <= 0 ? (
+              <div className="rounded-2xl bg-slate-800/60 divide-y divide-slate-700/60 text-sm">
+                <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Статус</span><span className="font-bold" style={{ color: "#ef4444" }}>Продано</span></div>
+                <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Последняя покупка</span><span className="text-slate-100">{dogInfo.last ? new Date(dogInfo.last.ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}</span></div>
+                <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Стоимость покупки</span><span className="text-amber-300 font-semibold">{dogInfo.last ? (dogInfo.last.cur === "gram" ? dogInfo.last.price + " GRAM" : "⭐ " + dogInfo.last.price) : "—"}</span></div>
+              </div>
+            ) : (
+            <React.Fragment>
             <p className="text-center text-sm text-white mb-1">«{picked.name}» → {target ? (target.saved ? "себе" : target.name) : "—"}</p>
             <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={100} placeholder="Добавить подпись (необязательно)" className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none mb-2 mt-2" />
             <div className="flex items-center justify-between px-1 py-2">
               <span className="text-sm text-slate-300">Скрыть моё имя</span>
               <Switch checked={anon} onChange={() => setAnon(!anon)} accent={accent} />
             </div>
-            <button onClick={send} disabled={!target || starsBalance < picked.price} className="w-full mt-1 py-3 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>
+            <button onClick={send} disabled={!target || starsBalance < picked.price || (picked.id === "dog" && !dogInfo)} className="w-full mt-1 py-3 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>
               {starsBalance < picked.price ? "Не хватает ⭐ (нужно " + picked.price + ")" : "Отправить за ⭐ " + picked.price}
             </button>
+            </React.Fragment>
+            )}
           </div>
         )}
 
-        <p className="text-xs text-slate-500 uppercase tracking-wide mt-7 mb-2">Мои NFT-кубки Original</p>
+        <p className="text-xs text-slate-500 uppercase tracking-wide mt-7 mb-2">Мои NFT Original — можно улучшить</p>
         {originals.length === 0 ? (
-          <p className="text-xs text-slate-600 leading-relaxed">Пока нет. NFT-кубок Original выдаёт администрация — потом его можно улучшить до Gold, Silver или Bronze с фоном, узором и номером.</p>
+          <p className="text-xs text-slate-600 leading-relaxed">Пока нет. Купи Resistance Dog в магазине выше (кубок Original выдаёт администрация) — потом его можно улучшить: модель, фон, узор и номер.</p>
         ) : originals.map((e) => (
           <div key={e.id} className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/50 p-2.5 mb-2">
             <div className="w-16 shrink-0"><GiftArt gift={e.gift} size="sm" preview /></div>
-            <div className="flex-1 min-w-0"><p className="text-sm text-white">Кубок #{e.gift.num}</p><p className="text-[11px] text-slate-500">Не улучшен</p></div>
-            <button onClick={() => onUpgrade(e.id)} disabled={starsBalance < 25} className="px-3 py-2 rounded-xl text-xs font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>✨ Улучшить · ⭐ 25</button>
+            <div className="flex-1 min-w-0"><p className="text-sm text-white">{e.gift.name} #{e.gift.num}</p><p className="text-[11px] text-slate-500">Не улучшен</p></div>
+            <button onClick={() => onUpgrade(e.id)} disabled={starsBalance < nftColl(e.gift.id).upgrade} className="px-3 py-2 rounded-xl text-xs font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>✨ Улучшить · ⭐ {nftColl(e.gift.id).upgrade}</button>
           </div>
         ))}
         <p className="text-[11px] text-slate-600 mt-4">У тебя в профиле подарков: {mine.length}, из них NFT: {mine.filter((e) => e.gift && e.gift.crafted).length}</p>
@@ -1868,7 +1921,7 @@ function NftUpgradeOverlay({ result, accent, onClose }) {
     const patch = (o) => !dead && setSt((p) => ({ ...p, ...o, locked: { ...p.locked, ...(o.lock || {}) } }));
     (async () => {
       await wait(600);
-      if (!await spin(14, (i) => patch({ model: NFT_MODELS[i % NFT_MODELS.length].name }))) return;
+      if (!await spin(14, (i) => patch({ model: nftColl(result.id).models[i % nftColl(result.id).models.length].name }))) return;
       patch({ model: result.model + " · " + result.modelPerm + "%", stage: "bd", lock: { model: true } }); await wait(600);
       if (!await spin(16, (i) => patch({ bd: GIFT_BACKDROPS[(i * 5 + 3) % GIFT_BACKDROPS.length] }))) return;
       patch({ bd: result.backdrop, stage: "pat", lock: { bd: true } }); await wait(600);
@@ -1894,10 +1947,10 @@ function NftUpgradeOverlay({ result, accent, onClose }) {
         <span key={i} className="absolute leading-none" style={{ left: sp[0] + "%", top: (sp[1] * 0.8 + 4) + "%", transform: "translate(-50%,-50%) rotate(" + ((i * 37) % 50 - 25) + "deg)", opacity: i < 8 ? 0.3 : 0.16, fontSize: 26 }}>{pat.emoji}</span>
       ))}
       <p className="relative text-white/80 text-xs uppercase tracking-widest mb-1">Улучшение подарка</p>
-      <p className="relative text-white text-xl font-bold mb-2">Кубок</p>
+      <p className="relative text-white text-xl font-bold mb-2">{result.name || "Кубок"}</p>
       <div className="relative" style={{ width: 220, height: 220 }}>
-        <NftAnim variant={modelDone ? result.variant : "original"} animated style={{ width: "100%", height: "100%" }}
-          fallback={<div className="w-full h-full flex items-center justify-center text-7xl gift-float">🏆</div>} />
+        <NftAnim variant={modelDone ? nftKey(result) : nftKey({ id: result.id, variant: "original" })} animated style={{ width: "100%", height: "100%" }}
+          fallback={<div className="w-full h-full flex items-center justify-center text-7xl gift-float">{result.icon || "🏆"}</div>} />
       </div>
       <div className="relative w-full max-w-xs rounded-2xl mt-3 divide-y divide-white/10 text-sm" style={{ background: "rgba(0,0,0,.35)" }}>
         {rows.map((r, i) => (
@@ -1929,7 +1982,7 @@ function WornNft({ gift, px, animated }) {
   if (!g || !g.crafted || !g.variant) return null;
   return (
     <span className="inline-flex items-center justify-center shrink-0" style={{ width: px, height: px }} title={g.name + " #" + (g.num || "")}>
-      <NftAnim variant={g.variant} animated={!!animated} style={{ width: px, height: px }}
+      <NftAnim variant={nftKey(g)} still={g.id === "dog" ? 0.9 : undefined} animated={!!animated} style={{ width: px, height: px }}
         fallback={<span className="leading-none" style={{ fontSize: px * 0.8 }}>{g.icon}</span>} />
     </span>
   );
@@ -2156,7 +2209,7 @@ function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accen
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-5" style={{ backgroundColor: "rgba(2,6,23,0.78)" }} onClick={(e) => { e.stopPropagation(); onClose(); }}>
       <div className="w-full max-w-xs rounded-3xl bg-slate-900 border border-slate-800 p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ color: isNft ? GIFT_TIER_COLOR[tier] : "#94a3b8", background: "rgba(255,255,255,.06)" }}>{isNft ? (g.variant === "original" ? "Original" : g.variant ? (NFT_MODELS.find((m) => m.id === g.variant) || {}).name : GIFT_TIER_LABEL[tier]) : "Обычный подарок"}</span>
+          <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ color: isNft ? GIFT_TIER_COLOR[tier] : "#94a3b8", background: "rgba(255,255,255,.06)" }}>{isNft ? (g.variant === "original" ? "Original" : g.variant ? (nftColl(g.id).models.find((m) => m.id === g.variant) || {}).name : GIFT_TIER_LABEL[tier]) : "Обычный подарок"}</span>
           <button onClick={onClose} aria-label="Закрыть" className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0">✕</button>
         </div>
         <GiftArt gift={g} size="lg" animate />
@@ -2185,7 +2238,7 @@ function GiftDetailModal({ gift, onClose, pinnable, isPinned, onTogglePin, accen
         {g.comment ? <p className="text-slate-300 text-xs mt-3 px-1 italic">«{g.comment}»</p> : null}
         {onUpgrade && (
           <button onClick={() => { onUpgrade(); onClose(); }} className="w-full mt-3 py-3 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2" style={{ background: accentGradient(accent, 90) }}>
-            <span>✨</span>Улучшить подарок · ⭐ 25
+            <span>✨</span>Улучшить подарок · ⭐ {nftColl(g.id).upgrade}
           </button>
         )}
         {wearable && !isNft && onExchange && exchangeValue(g) > 0 && (
@@ -5273,7 +5326,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
   const busy = phase === "merge" || phase === "spin";
   const purple = demo || phase !== "idle";
   const usedIds = filled.map((e) => e.id);
-  const nftInv = (inventory || []).filter((e) => e.gift && e.gift.crafted);   // only NFTs can be crafted; ordinary gifts never show up here
+  const nftInv = (inventory || []).filter((e) => e.gift && e.gift.crafted && e.gift.id === "trophy");   // only NFTs can be crafted; ordinary gifts never show up here
   const free = nftInv.filter((e) => !usedIds.includes(e.id));
 
   function setSlot(i, entry) { setSlots((prev) => prev.map((s, k) => (k === i ? entry : s))); }
@@ -9782,10 +9835,12 @@ function App() {
   function handleUpgradeGift(entryId) {
     const entry = (receivedGifts.me || []).find((e) => e.id === entryId);
     if (!entry || !entry.gift || entry.gift.variant !== "original") return;
-    if (starsBalance < 25) { showToast("Недостаточно ⭐ Stars — улучшение стоит 25, у вас " + starsBalance); return; }
-    logStars("Улучшение подарка «Кубок»", -25);
+    const cid = entry.gift.id === "dog" ? "dog" : "trophy";
+    const cost = nftColl(cid).upgrade;
+    if (starsBalance < cost) { showToast("Недостаточно ⭐ Stars — улучшение стоит " + cost + ", у вас " + starsBalance); return; }
+    logStars("Улучшение подарка «" + nftColl(cid).def.name + "»", -cost);
     const old = entry.gift;
-    const res = mintTrophyNft(rollTrophyModel(), old.num || 1, { fromName: old.fromName, origin: old.origin });
+    const res = mintNft(cid, rollNftModel(cid), old.num || 1, { fromName: old.fromName, origin: old.origin });
     res.comment = old.comment || ""; res.anonymous = !!old.anonymous; res.date = old.date || res.date;
     setReceivedGifts((prev) => ({ ...prev, me: (prev.me || []).map((e) => (e.id === entryId ? { ...e, gift: res } : e)) }));
     setUpgradeShow(res);
@@ -9904,7 +9959,33 @@ function App() {
     showToast("🎁 Стартовый набор получен");
   }
 
+  async function handleDogInfo() {
+    if (!serverUrl || !netSession) return null;
+    try { return await fetch(serverUrl + "/api/dog?token=" + encodeURIComponent(netSession.token)).then((x) => x.json()); } catch (e) { return null; }
+  }
+  // Resistance Dog (Original): the number comes from the server's single shared counter, so the 1000-copy supply is real for everybody.
+  async function handleBuyDog(opts) {
+    const cid = (opts && opts.chatId) || activeChatId;
+    if (!cid) return;
+    if (!serverUrl || !netSession) { showToast("Для покупки Resistance Dog нужно подключение к серверу"); return; }
+    if (starsBalance < DOG_PRICE) { showToast("Недостаточно ⭐ Stars — нужно " + DOG_PRICE + ", у вас " + starsBalance); return; }
+    const targetChat = chats.find((c) => c.id === cid);
+    let r;
+    try { r = await netApi(serverUrl, "/api/dog/buy", { token: netSession.token, to: (targetChat && targetChat.remoteId) || "", comment: opts && opts.comment, anonymous: !!(opts && opts.anonymous) }); }
+    catch (e) { showToast("Нет связи с сервером"); return; }
+    if (!r || r.error || !r.gift) { showToast((r && r.error) || "Не удалось купить"); return; }
+    const inst = normalizeGift({ ...r.gift, fromName: "Вы" });
+    const newMsg = { id: Date.now(), mine: true, type: "gift", gift: inst, time: nowLabel(), status: targetChat && targetChat.remoteId ? (r.delivered ? "delivered" : "sent") : undefined };
+    setMessages((prev) => ({ ...prev, [cid]: [...(prev[cid] || []), newMsg] }));
+    addReceivedGift(targetChat && targetChat.saved ? "me" : cid, inst);
+    logStars("Подарок «Resistance Dog» — " + chatNameFor(cid), -DOG_PRICE);
+    showToast("Resistance Dog #" + inst.num + " отправлен!");
+    try { if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) setCelebrate(Date.now()); } catch (e) { setCelebrate(Date.now()); }
+    if (screen !== "chat" || activeChatId !== cid) { setActiveChatId(cid); setScreen("chat"); }
+  }
+
   async function handleSendGift(gift, opts) {
+    if (gift && gift.id === "dog") return handleBuyDog(opts);
     const cid = (opts && opts.chatId) || activeChatId;
     if (!cid) return;
     const total = giftSoldTotal(gift, giftSold);
@@ -10357,7 +10438,7 @@ function App() {
         <GiftShopScreen accent={accent} chats={chats} starsBalance={starsBalance} receivedGifts={receivedGifts}
           onSend={handleSendGift} onUpgrade={handleUpgradeGift} onBack={() => setScreen("settings")}
           dailyInfo={dailyInfo} onFind={serverUrl && netSession ? handleGlobalSearch : null} onAddFound={(u) => applyRemoteUser(u, { create: true, preview: "Чат создан" })}
-          gramBalance={gramBalance} onMarketLoad={handleMarketLoad} onMarketBuy={handleMarketBuy} onMarketCancel={handleMarketCancel} />
+          gramBalance={gramBalance} onMarketLoad={handleMarketLoad} onMarketBuy={handleMarketBuy} onMarketCancel={handleMarketCancel} onDogInfo={handleDogInfo} />
       )}
 
       {screen === "premium" && (

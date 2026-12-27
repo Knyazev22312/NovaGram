@@ -1296,9 +1296,66 @@ const DOG_MODELS = [
   { id: "hacker", name: "Hacker", permille: 13, color: "#38bdf8" },
   { id: "emerald", name: "Emerald", permille: 3, color: "#34d399" },
 ];
-function nftColl(id) { const u = ECON.upgrade[id === "dog" ? "dog" : "trophy"]; return id === "dog" ? { def: NFT_DOG, models: DOG_MODELS, upgrade: Number.isFinite(u) ? u : DOG_UPGRADE_COST } : { def: NFT_TROPHY, models: NFT_MODELS, upgrade: Number.isFinite(u) ? u : 25 }; }
-function nftKey(g) { return g && g.id === "dog" ? "dog_" + g.variant : (g && g.variant); }   // key of the Lottie file of an NFT
-const ALL_GIFT_DEFS = [...GIFTS, NFT_TROPHY, NFT_DOG];
+// Creamy Bowl: third NFT collection. Original = /anims/bowl_original.json, models = /anims/bowl_mNN.json (served from .tgs files).
+// permille adds up to 1000, so the number shown on a card is the real chance. The 12 "framed" models are the rare ones.
+const BOWL_PRICE = 3000, BOWL_SUPPLY = 1000, BOWL_UPGRADE_COST = 50;
+const NFT_BOWL = { id: "bowl", name: "Creamy Bowl", icon: "🍨", price: BOWL_PRICE, bg: "from-amber-700 to-rose-900", nft: true };
+const BOWL_MODELS = [
+  { id: "m01", name: "Bowl 01", permille: 24, color: "#f6d8aa" },
+  { id: "m02", name: "Bowl 02", permille: 24, color: "#767469" },
+  { id: "m03", name: "Bowl 03", permille: 24, color: "#f3ebb6" },
+  { id: "m04", name: "Bowl 04", permille: 24, color: "#b3d3f1" },
+  { id: "m05", name: "Bowl 05", permille: 24, color: "#b37767" },
+  { id: "m06", name: "Bowl 06", permille: 24, color: "#bd8565" },
+  { id: "m07", name: "Bowl 07", permille: 24, color: "#d1ac64" },
+  { id: "m08", name: "Bowl 08", permille: 24, color: "#98aac2" },
+  { id: "m09", name: "Bowl 09", permille: 24, color: "#90aabc" },
+  { id: "m10", name: "Bowl 10", permille: 24, color: "#eeaa67" },
+  { id: "m11", name: "Bowl 11", permille: 24, color: "#be8687" },
+  { id: "m12", name: "Bowl 12", permille: 24, color: "#c28b6e" },
+  { id: "m13", name: "Bowl 13", permille: 8, color: "#ccab6a" },
+  { id: "m14", name: "Bowl 14", permille: 24, color: "#b19e68" },
+  { id: "m15", name: "Bowl 15", permille: 24, color: "#4edcff" },
+  { id: "m16", name: "Bowl 16", permille: 24, color: "#bbb2c4" },
+  { id: "m17", name: "Bowl 17", permille: 24, color: "#b4394f" },
+  { id: "m18", name: "Bowl 18", permille: 24, color: "#dabc7b" },
+  { id: "m19", name: "Bowl 19", permille: 24, color: "#c9a43c" },
+  { id: "m20", name: "Bowl 20", permille: 24, color: "#6a6f39" },
+  { id: "m21", name: "Bowl 21", permille: 8, color: "#b6ce80" },
+  { id: "m22", name: "Bowl 22", permille: 24, color: "#ca8d47" },
+  { id: "m23", name: "Bowl 23", permille: 24, color: "#5c7beb" },
+  { id: "m24", name: "Bowl 24", permille: 8, color: "#9af4df" },
+  { id: "m25", name: "Bowl 25", permille: 24, color: "#977479" },
+  { id: "m26", name: "Bowl 26", permille: 8, color: "#cbb288" },
+  { id: "m27", name: "Bowl 27", permille: 24, color: "#fb923c" },
+  { id: "m28", name: "Bowl 28", permille: 24, color: "#eb7049" },
+  { id: "m29", name: "Bowl 29", permille: 24, color: "#a24681" },
+  { id: "m30", name: "Bowl 30", permille: 24, color: "#a77b55" },
+  { id: "m31", name: "Bowl 31", permille: 24, color: "#9a7461" },
+  { id: "m32", name: "Bowl 32", permille: 7, color: "#f4b967" },
+  { id: "m33", name: "Bowl 33", permille: 24, color: "#ae8e37" },
+  { id: "m34", name: "Bowl 34", permille: 7, color: "#c1a5dc" },
+  { id: "m35", name: "Bowl 35", permille: 24, color: "#cad0a4" },
+  { id: "m36", name: "Bowl 36", permille: 7, color: "#e8ce98" },
+  { id: "m37", name: "Bowl 37", permille: 24, color: "#a78bfa" },
+  { id: "m38", name: "Bowl 38", permille: 24, color: "#c56139" },
+  { id: "m39", name: "Bowl 39", permille: 24, color: "#ffd4a1" },
+  { id: "m40", name: "Bowl 40", permille: 7, color: "#f1e2c9" },
+  { id: "m41", name: "Bowl 41", permille: 24, color: "#f0fffe" },
+  { id: "m42", name: "Bowl 42", permille: 7, color: "#e1ac66" },
+  { id: "m43", name: "Bowl 43", permille: 7, color: "#fbec69" },
+  { id: "m44", name: "Bowl 44", permille: 7, color: "#ffe159" },
+  { id: "m45", name: "Bowl 45", permille: 7, color: "#9a8ba2" },
+  { id: "m46", name: "Bowl 46", permille: 24, color: "#b9877b" },
+  { id: "m47", name: "Bowl 47", permille: 24, color: "#f1ad65" },
+  { id: "m48", name: "Bowl 48", permille: 24, color: "#34d399" },
+  { id: "m49", name: "Bowl 49", permille: 24, color: "#e2f0fc" },
+  { id: "m50", name: "Bowl 50", permille: 24, color: "#ffffff" },
+];
+function nftColl(id) { const u = ECON.upgrade[id === "dog" ? "dog" : id === "bowl" ? "bowl" : "trophy"]; if (id === "bowl") return { def: NFT_BOWL, models: BOWL_MODELS, upgrade: Number.isFinite(u) ? u : BOWL_UPGRADE_COST }; return id === "dog" ? { def: NFT_DOG, models: DOG_MODELS, upgrade: Number.isFinite(u) ? u : DOG_UPGRADE_COST } : { def: NFT_TROPHY, models: NFT_MODELS, upgrade: Number.isFinite(u) ? u : 25 }; }
+function nftKey(g) { return g && (g.id === "dog" || g.id === "bowl") ? g.id + "_" + g.variant : (g && g.variant); }   // key of the Lottie file of an NFT
+const ALL_GIFT_DEFS = [...GIFTS, NFT_TROPHY, NFT_DOG, NFT_BOWL];
+const NFT_SHOP = ["dog", "bowl"];   // collections whose Original is bought in the shop (supply counted on the server)
 const NFT_ORIGINAL_BD = { name: "Graphite", c1: "#64748b", c2: "#0f172a" };
 function rollNftModel(cid) {
   const ms = nftColl(cid).models;
@@ -1511,7 +1568,7 @@ function HeartGift({ style, animated }) {
 
 const NFT_CACHE = {};
 function loadNftData(variant) {
-  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^(gift_|dog_)/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
+  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^(gift_|dog_|bowl_)/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); });
   return NFT_CACHE[variant];
 }
 function NftAnim({ variant, style, fallback, animated, still }) {
@@ -1570,7 +1627,7 @@ const GIFT_PERMS = [3, 3, 3, 2.5, 2.5, 2, 2, 1.5, 1.5, 1, 1, 0.8, 0.5, 0.3, 0.2,
 function isUltraRarePerm(p) { return typeof p === "number" && p < 0.3; }
 const GIFT_PATTERN_SPOTS = [[12,18],[50,8],[88,18],[6,50],[94,50],[14,82],[50,92],[86,82],[28,32],[72,32],[28,68],[72,68]];
 
-function giftAllowed(g) { return !!g && ALL_GIFT_DEFS.some((x) => x.id === g.id) && ((g.id === "trophy" || g.id === "dog") ? !!g.crafted : !g.crafted); }
+function giftAllowed(g) { return !!g && ALL_GIFT_DEFS.some((x) => x.id === g.id) && ((g.id === "trophy" || g.id === "dog" || g.id === "bowl") ? !!g.crafted : !g.crafted); }
 function giftHash(str) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h; }
 function giftPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
@@ -1622,7 +1679,7 @@ function mintGiftInstance(base, num, opts) {
 }
 function giftSoldTotal(g, sold) { return (g.initialSold || 0) + ((sold && sold[g.id]) || 0); }
 function giftTier(g) {
-  if (g.id === "dog" && g.variant) return g.variant === "original" ? "common" : (g.modelPerm || 99) <= 0.5 ? "legendary" : (g.modelPerm || 99) <= 1.5 ? "epic" : "common";
+  if ((g.id === "dog" || g.id === "bowl") && g.variant) return g.variant === "original" ? "common" : (g.modelPerm || 99) <= 0.5 ? "legendary" : (g.modelPerm || 99) <= 1.5 ? "epic" : "common";
   if (g.variant) return g.variant === "gold" ? "legendary" : g.variant === "silver" ? "epic" : "common";
   if (!g.crafted) return "common";
   const m = Math.min(g.modelPerm || 99, g.backdropPerm || 99, g.patternPerm || 99);
@@ -1683,7 +1740,7 @@ function GiftArt({ gift, size, tag, preview, animate }) {
       ))}
       <div className="absolute inset-0 flex items-center justify-center">
         {g.variant ? (
-          <NftAnim variant={nftKey(g)} still={g.id === "dog" ? 0.9 : undefined} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
+          <NftAnim variant={nftKey(g)} still={g.id === "dog" || g.id === "bowl" ? 0.9 : undefined} animated={!!animate && big} style={{ width: big ? "86%" : "84%", aspectRatio: "1 / 1", marginBottom: big ? "7%" : 0 }}
             fallback={<span className="gift-float leading-none" style={{ fontSize: big ? 76 : tiny ? 26 : 42, filter: "drop-shadow(0 6px 10px rgba(0,0,0,.45))" }}>{g.icon}</span>} />
         ) : GIFT_LOTTIE[g.id] && !tiny ? (() => {
           const m = GIFT_LOTTIE[g.id];
@@ -1842,8 +1899,8 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
               <button onClick={() => setPicked(GIFTS[Math.floor(Math.random() * GIFTS.length)])} className="text-xs text-cyan-400">🎲 Случайный</button>
             </div>
             <div className="grid grid-cols-3 gap-2.5">
-              {[...GIFTS, { ...NFT_DOG, crafted: true, variant: "original", num: 0 }].map((g) => {
-                const gi = gInfo(g.id), isDog = g.id === "dog";
+              {[...GIFTS, { ...NFT_DOG, crafted: true, variant: "original", num: 0 }, { ...NFT_BOWL, crafted: true, variant: "original", num: 0 }].map((g) => {
+                const gi = gInfo(g.id), isDog = NFT_SHOP.includes(g.id);
                 const limited = (gi && gi.supply > 0) || (isDog && !gi);
                 const left = gi && gi.supply > 0 ? gi.left : null, out = gi && gi.supply > 0 && gi.left <= 0;
                 const pct = left == null ? 0 : left <= 0 ? 0 : Math.max(3, Math.min(100, left / gi.supply * 100));
@@ -1870,7 +1927,7 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
           <div className="mt-4">
             <button onClick={() => setPicked(null)} className="text-xs text-slate-400 mb-2">‹ Другой подарок</button>
             <div className="w-44 mx-auto mb-3"><GiftArt gift={picked} size="lg" preview /></div>
-            {(pInfo && pInfo.supply > 0) || (picked.id === "dog" && !pInfo) ? (
+            {(pInfo && pInfo.supply > 0) || (NFT_SHOP.includes(picked.id) && !pInfo) ? (
               <div className="text-center mb-3">
                 <p className="text-xs text-slate-400">{pInfo ? (pInfo.left > 0 ? "Осталось " + pInfo.left + " из " + pInfo.supply : "Все " + pInfo.supply + " проданы") : "Загружаем остаток…"}</p>
               </div>
@@ -1889,7 +1946,7 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
               <span className="text-sm text-slate-300">Скрыть моё имя</span>
               <Switch checked={anon} onChange={() => setAnon(!anon)} accent={accent} />
             </div>
-            <button onClick={send} disabled={!target || starsBalance < pPrice || (picked.id === "dog" && !pInfo)} className="w-full mt-1 py-3 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>
+            <button onClick={send} disabled={!target || starsBalance < pPrice || (NFT_SHOP.includes(picked.id) && !pInfo)} className="w-full mt-1 py-3 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>
               {starsBalance < pPrice ? "Не хватает ⭐ (нужно " + pPrice + ")" : "Отправить за ⭐ " + pPrice}
             </button>
             </React.Fragment>
@@ -1984,7 +2041,7 @@ function WornNft({ gift, px, animated }) {
   if (!g || !g.crafted || !g.variant) return null;
   return (
     <span className="inline-flex items-center justify-center shrink-0" style={{ width: px, height: px }} title={g.name + " #" + (g.num || "")}>
-      <NftAnim variant={nftKey(g)} still={g.id === "dog" ? 0.9 : undefined} animated={!!animated} style={{ width: px, height: px }}
+      <NftAnim variant={nftKey(g)} still={g.id === "dog" || g.id === "bowl" ? 0.9 : undefined} animated={!!animated} style={{ width: px, height: px }}
         fallback={<span className="leading-none" style={{ fontSize: px * 0.8 }}>{g.icon}</span>} />
     </span>
   );
@@ -8516,7 +8573,7 @@ function EconPanel({ accent, enabled, onLoad, onSet }) {
   useEffect(() => { if (!enabled || !onLoad) return; let dead = false; onLoad().then((d) => { if (!dead && d && d.gifts) setEcon(d); }); return () => { dead = true; }; }, [enabled]);
   if (!enabled) return <p className="text-xs text-slate-500 mb-5">Цены и тираж подарков настраиваются при подключении к серверу.</p>;
   if (!econ) return <p className="text-xs text-slate-500 mb-5">Загружаем экономику…</p>;
-  const defs = [...GIFTS, NFT_DOG];
+  const defs = [...GIFTS, NFT_DOG, NFT_BOWL];
   const d = (id, k) => (draft[id] && draft[id][k] !== undefined ? draft[id][k] : null);
   const setD = (id, k, v) => setDraft((p) => ({ ...p, [id]: { ...(p[id] || {}), [k]: v.replace(/\D/g, "").slice(0, 8) } }));
   async function save(id, extra) {
@@ -8561,7 +8618,7 @@ function EconPanel({ accent, enabled, onLoad, onSet }) {
       </div>
       <p className="text-xs text-slate-500 uppercase tracking-wide mt-5 mb-2">Улучшение NFT (⭐)</p>
       <div className="space-y-2">
-        {[["trophy", "🏆 Кубок", 25], ["dog", "🐶 Resistance Dog", DOG_UPGRADE_COST]].map(([id, label, def]) => (
+        {[["trophy", "🏆 Кубок", 25], ["dog", "🐶 Resistance Dog", DOG_UPGRADE_COST], ["bowl", "🍨 Creamy Bowl", BOWL_UPGRADE_COST]].map(([id, label, def]) => (
           <div key={id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3 flex items-end gap-2">
             <label className="flex-1"><span className="text-[10px] text-slate-500">{label} (сейчас {Number.isFinite(econ.upgrade[id]) ? econ.upgrade[id] : def})</span>
               <input inputMode="numeric" defaultValue={String(Number.isFinite(econ.upgrade[id]) ? econ.upgrade[id] : def)} onChange={(e) => setD("up_" + id, "cost", e.target.value)} className={inp} /></label>
@@ -8573,7 +8630,23 @@ function EconPanel({ accent, enabled, onLoad, onSet }) {
   );
 }
 
-function AdminPanelScreen({ onEconLoad, onEconSet, badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift, people, isOwner, netEnabled, onBanUser, ownerKeySaved, onSaveOwnerKey, onReloadPeople, netUsers, onUserAction, onDeleteUser, onGrantRemote, onTakeGift }) {
+function CloudSyncCard({ enabled, onPush, onPull, accent }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="border border-cyan-900/50 rounded-2xl p-4 mb-5" style={{ background: "linear-gradient(90deg,#0c4a6e33,#0f172a)" }}>
+      <p className="text-sm font-semibold text-white mb-1">☁️ Синхронизация между устройствами</p>
+      <p className="text-xs text-slate-400 mb-3">Сам по себе баланс, чаты и подарки хранятся на устройстве. «Отправить» кладёт всё это в облачную копию аккаунта, «Загрузить» заменяет данные на этом устройстве копией из облака. Автоматически ничего не синхронизируется.</p>
+      {!enabled ? <p className="text-xs text-slate-500">Нужно подключение к серверу.</p> : (
+        <div className="flex gap-2">
+          <button disabled={busy} onClick={async () => { setBusy(true); await onPush(); setBusy(false); }} className="flex-1 py-2.5 rounded-xl text-xs font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>Отправить в облако</button>
+          <button disabled={busy} onClick={async () => { if (window.confirm("Заменить данные на этом устройстве копией из облака? Текущие чаты, баланс и подарки здесь будут перезаписаны.")) { setBusy(true); const ok = await onPull(); if (!ok) setBusy(false); } }} className="flex-1 py-2.5 rounded-xl text-xs font-semibold text-slate-100 border border-slate-600 disabled:opacity-40">Загрузить из облака</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdminPanelScreen({ onCloudPush, onCloudPull, onEconLoad, onEconSet, badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift, people, isOwner, netEnabled, onBanUser, ownerKeySaved, onSaveOwnerKey, onReloadPeople, netUsers, onUserAction, onDeleteUser, onGrantRemote, onTakeGift }) {
   const [userQ, setUserQ] = useState("");
   const [userSheet, setUserSheet] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -8719,6 +8792,7 @@ function AdminPanelScreen({ onEconLoad, onEconSet, badgesByChat, onSaveBadges, o
       <div className="flex-1 overflow-y-auto pb-6 px-4 pt-4">
         {tab === "account" && (
           <React.Fragment>
+            <CloudSyncCard enabled={netEnabled} onPush={onCloudPush} onPull={onCloudPull} accent={accent} />
             <PersonPickerBar person={selectedPerson} onOpen={() => { if (onReloadPeople) onReloadPeople(); setPickerOpen(true); }} accent={accent} count={(people || []).length} />
             <div className="border border-slate-800 rounded-2xl p-4 bg-slate-900/60">
               <p className="text-sm text-slate-300">
@@ -9208,6 +9282,28 @@ function PersonPickerBar({ person, onOpen, accent, count }) {
 /* ---------- main application ---------- */
 /* ---------- persistence: save/restore the account locally in this browser, so re-opening the file doesn't require logging in again ---------- */
 const STORAGE_KEY = "novagram_save_v1";
+let SAVE_FROZEN = false;   // set while a cloud copy is being applied, so the old state is not written back before the reload
+// What goes to the cloud copy: everything about the account EXCEPT this device's login session, number and passcode.
+const CLOUD_KEYS = ["accentIdx", "powerSaving", "fontId", "chats", "folderOrder", "hiddenFolders", "messages", "profile", "notifications", "privacy", "dataStorage",
+  "badgesByChat", "customBadges", "starsBalance", "starsHistory", "starsSpent", "receivedGifts", "lastBonusDate", "languageId", "appIconId", "avatarHeaderBg",
+  "scheduledMessages", "giftSold", "pinnedGiftIds", "wornNftId", "ratingOverride", "ratingShow", "gramBalance", "walletDesign", "walletEmojis"];
+async function packCloud(obj) {
+  const json = JSON.stringify(obj);
+  try {
+    if (typeof CompressionStream !== "undefined") {
+      const buf = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+      let bin = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 8192) bin += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+      return "gz:" + btoa(bin);
+    }
+  } catch (e) {}
+  return "raw:" + json;
+}
+async function unpackCloud(str) {
+  if (str.startsWith("raw:")) return JSON.parse(str.slice(4));
+  const bin = atob(str.slice(3)); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const txt = await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  return JSON.parse(txt);
+}
 /* ---------- NovaGram server (independent from Telegram). Paste your deployed server URL below, e.g. "https://novagram.onrender.com".
    If the file is opened from the server itself (same origin) the URL is detected automatically. ---------- */
 const NET_DEFAULT_SERVER = "";
@@ -9423,7 +9519,7 @@ function App() {
   const saveRef = React.useRef(null);
   const saveWarnedRef = React.useRef(false);
   function writeSave() {
-    if (screen === "login") return;
+    if (screen === "login" || SAVE_FROZEN) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSaveBlob()));
     } catch (e) {
@@ -10158,7 +10254,7 @@ function App() {
   function handleUpgradeGift(entryId) {
     const entry = (receivedGifts.me || []).find((e) => e.id === entryId);
     if (!entry || !entry.gift || entry.gift.variant !== "original") return;
-    const cid = entry.gift.id === "dog" ? "dog" : "trophy";
+    const cid = entry.gift.id === "dog" || entry.gift.id === "bowl" ? entry.gift.id : "trophy";
     const cost = nftColl(cid).upgrade;
     if (starsBalance < cost) { showToast("Недостаточно ⭐ Stars — улучшение стоит " + cost + ", у вас " + starsBalance); return; }
     logStars("Улучшение подарка «" + nftColl(cid).def.name + "»", -cost);
@@ -10283,6 +10379,30 @@ function App() {
     showToast("🎁 Стартовый набор получен");
   }
 
+  async function handleCloudPush() {
+    if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return false; }
+    try {
+      const all = buildSaveBlob(); const o = {}; CLOUD_KEYS.forEach((k) => { if (all[k] !== undefined) o[k] = all[k]; });
+      const r = await netApi(serverUrl, "/api/sync/push", { token: netSession.token, data: await packCloud(o) });
+      if (!r || r.error) { showToast((r && r.error) || "Ошибка"); return false; }
+      showToast("Облачная копия сохранена (" + Math.max(1, Math.round(r.size / 1024)) + " КБ)"); return true;
+    } catch (e) { showToast("Нет связи с сервером"); return false; }
+  }
+  async function handleCloudPull() {
+    if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return false; }
+    try {
+      const r = await netApi(serverUrl, "/api/sync/pull", { token: netSession.token });
+      if (!r || r.error) { showToast((r && r.error) || "Ошибка"); return false; }
+      const cloud = await unpackCloud(r.data);
+      SAVE_FROZEN = true;
+      let cur = {}; try { cur = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch (e) {}
+      const next = { ...cur }; CLOUD_KEYS.forEach((k) => { if (cloud[k] !== undefined) next[k] = cloud[k]; });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      showToast("Данные загружены, перезапускаем…");
+      setTimeout(() => window.location.reload(), 700);
+      return true;
+    } catch (e) { SAVE_FROZEN = false; showToast("Не удалось загрузить копию"); return false; }
+  }
   async function handleEconInfo() {
     if (!serverUrl || !netSession) return null;
     try { const e = await fetch(serverUrl + "/api/econ?token=" + encodeURIComponent(netSession.token)).then((x) => x.json()); if (e && e.gifts) { applyEcon(e); return e; } return null; } catch (e) { return null; }
@@ -10324,7 +10444,7 @@ function App() {
 
   async function handleSendGift(gift, opts) {
     const eg = gift && ECON.gifts[gift.id];
-    if (gift && (gift.id === "dog" || (eg && eg.supply > 0))) return handleBuyLimited(gift, opts);
+    if (gift && (NFT_SHOP.includes(gift.id) || (eg && eg.supply > 0))) return handleBuyLimited(gift, opts);
     const cid = (opts && opts.chatId) || activeChatId;
     if (!cid) return;
     const price = effPrice(gift);
@@ -10886,6 +11006,8 @@ function App() {
       )}
       {screen === "admin" && isAdmin && (
         <AdminPanelScreen
+          onCloudPush={handleCloudPush}
+          onCloudPull={handleCloudPull}
           onEconLoad={handleEconInfo}
           onEconSet={handleEconSet}
           badgesByChat={badgesByChat}

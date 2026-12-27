@@ -44,6 +44,21 @@ function save() {
   }, 600);
 }
 
+/* ---------- cloud copy of one user's app data (kept OUT of the main db so it can never break its size limit) ---------- */
+const SYNC_MAX = 900000;
+const syncFile = (n) => DATA_FILE + ".sync." + n + ".json";
+async function syncGet(n) {
+  try {
+    if (REST_URL && REST_TOKEN) { const r = await fetch(REST_URL + "/get/novagram_sync_" + n, { headers: { Authorization: "Bearer " + REST_TOKEN } }); const j = await r.json(); return j && j.result ? JSON.parse(j.result) : null; }
+    return JSON.parse(fs.readFileSync(syncFile(n), "utf8"));
+  } catch (e) { return null; }
+}
+async function syncSet(n, obj) {
+  const json = JSON.stringify(obj);
+  if (REST_URL && REST_TOKEN) { const r = await fetch(REST_URL + "/set/novagram_sync_" + n, { method: "POST", headers: { Authorization: "Bearer " + REST_TOKEN }, body: json }); if (!r.ok) throw new Error("remote"); return; }
+  fs.writeFileSync(syncFile(n), json);
+}
+
 /* ---------- numbers: stateless, so a wiped disk can never invalidate an issued number ---------- */
 const hmac = (s) => crypto.createHmac("sha256", ADMIN_KEY).update(s).digest("hex");
 function checkDigits(body) { return String(parseInt(hmac("num:" + body).slice(0, 10), 16) % 1000000).padStart(6, "0"); }
@@ -153,12 +168,13 @@ function cleanGift(raw) {
   };
 }
 const NFT_VARIANTS = ["original", "gold", "silver", "bronze"];
-const validNft = (g) => !!g && !!g.crafted && ((g.id === "trophy" && NFT_VARIANTS.includes(g.variant)) || (g.id === "dog" && /^[a-z0-9_]{1,24}$/.test(g.variant)));
+const validNft = (g) => !!g && !!g.crafted && ((g.id === "trophy" && NFT_VARIANTS.includes(g.variant)) || ((g.id === "dog" || g.id === "bowl") && /^[a-z0-9_]{1,24}$/.test(g.variant)));
 // Resistance Dog: limited collection, ONE shared counter for everybody (so the supply really runs out).
 // Economy: defaults here, owner overrides live in db.econ (price / supply / upgrade cost per gift) - the ONLY source of prices for everybody.
-const BASE_PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, rocket: 50, angel: 50, dog: 4000 };
-const BASE_SUPPLY = { dog: 1000 };          // everything else is unlimited by default
-const BASE_UPGRADE = { trophy: 25, dog: 50 };
+const BASE_PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, rocket: 50, angel: 50, dog: 4000, bowl: 3000 };
+const BASE_SUPPLY = { dog: 1000, bowl: 1000 };
+const NFT_SHOP_IDS = ["dog", "bowl"];   // NFT collections whose Original is sold in the shop (server-counted)          // everything else is unlimited by default
+const BASE_UPGRADE = { trophy: 25, dog: 50, bowl: 50 };
 function econState() { db.econ = db.econ && typeof db.econ === "object" ? db.econ : {}; db.econ.gifts = db.econ.gifts || {}; db.econ.upgrade = db.econ.upgrade || {}; db.econ.sold = db.econ.sold || {}; db.econ.last = db.econ.last || {}; return db.econ; }
 function dogState() { db.dog = db.dog && typeof db.dog === "object" ? db.dog : { sold: 0, last: null }; return db.dog; }
 const priceOf = (id) => { const o = econState().gifts[id]; return o && Number.isFinite(o.price) ? o.price : BASE_PRICES[id]; };
@@ -205,9 +221,9 @@ function send(res, code, obj) {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Methods": "GET,POST,OPTIONS" });
   res.end(JSON.stringify(obj));
 }
-function body(req) {
+function body(req, max) {
   return new Promise((resolve) => {
-    let data = ""; req.on("data", (c) => { data += c; if (data.length > 120000) { req.destroy(); resolve({}); } });
+    let data = ""; req.on("data", (c) => { data += c; if (data.length > (max || 120000)) { req.destroy(); resolve({}); } });
     req.on("end", () => { try { resolve(JSON.parse(data || "{}")); } catch (e) { resolve({}); } });
   });
 }
@@ -250,10 +266,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && /^\/anims\/[a-z0-9_-]{1,40}\.(webp|json)$/.test(url.pathname)) {
       try {
         const nm = path.basename(url.pathname);
-        let f; try { f = fs.readFileSync(path.join(__dirname, "anims", nm)); } catch (e1) { f = fs.readFileSync(path.join(__dirname, nm)); }   // also works if the files were uploaded to the repo root
+        let f, rawGz = false;
+        const tryRead = (name) => { try { return fs.readFileSync(path.join(__dirname, "anims", name)); } catch (e1) { return fs.readFileSync(path.join(__dirname, name)); } };   // also works if the files were uploaded to the repo root
+        try { f = tryRead(nm); } catch (e0) { if (!nm.endsWith(".json")) throw e0; f = tryRead(nm.replace(/\.json$/, ".tgs")); rawGz = true; }   // a .tgs (gzip'ed Lottie) is served as the same .json
         const isJson = nm.endsWith(".json");
         const hd = { "Content-Type": isJson ? "application/json; charset=utf-8" : "image/webp", "Cache-Control": "public, max-age=604800", "Access-Control-Allow-Origin": "*" };
-        if (isJson && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) { hd["Content-Encoding"] = "gzip"; hd["Vary"] = "Accept-Encoding"; f = (GZ[nm] = GZ[nm] || require("zlib").gzipSync(f)); }
+        if (rawGz) { if (/\bgzip\b/.test(req.headers["accept-encoding"] || "")) { hd["Content-Encoding"] = "gzip"; hd["Vary"] = "Accept-Encoding"; } else f = require("zlib").gunzipSync(f); }
+        else if (isJson && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) { hd["Content-Encoding"] = "gzip"; hd["Vary"] = "Accept-Encoding"; f = (GZ[nm] = GZ[nm] || require("zlib").gzipSync(f)); }
         res.writeHead(200, hd);
         return res.end(f);
       } catch (e) { res.writeHead(404); return res.end(); }
@@ -317,7 +336,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method !== "POST") return send(res, 404, { error: "not found" });
-    const b = await body(req);
+    const b = await body(req, url.pathname === "/api/sync/push" ? 1500000 : 120000);
 
     if ((url.pathname === "/api/login" || url.pathname.startsWith("/api/issue") || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner" || url.pathname === "/api/unclaim" || url.pathname === "/api/list") && blocked(ip)) return send(res, 429, { error: "Слишком много неудачных попыток, подожди 15 минут" });
 
@@ -451,7 +470,7 @@ const server = http.createServer(async (req, res) => {
         let gj = null; try { gj = typeof b.gifts === "string" ? JSON.parse(b.gifts) : b.gifts; } catch (e) {}
         const arr = gj && Array.isArray(gj.list) ? gj.list.slice(0, 60) : [];
         const out = [];
-        for (const x of arr) { const g = cleanGift(JSON.stringify(x || {})); if (g && (validNft(g) || (g.id in BASE_PRICES && g.id !== "dog" && !g.crafted))) out.push(g); }
+        for (const x of arr) { const g = cleanGift(JSON.stringify(x || {})); if (g && (validNft(g) || (g.id in BASE_PRICES && !NFT_SHOP_IDS.includes(g.id) && !g.crafted))) out.push(g); }
         me.gifts = out; me.giftPins = Math.max(0, Math.min(out.length, Math.floor(Number(gj && gj.pins) || 0)));
       }
       if (b.rating !== undefined) me.rating = Math.max(-1, Math.min(1000000000, Math.floor(Number(b.rating) || 0)));
@@ -569,7 +588,7 @@ const server = http.createServer(async (req, res) => {
       db.market.splice(i, 1);
       const seller = db.users[l.seller];
       showAdd(me, Object.assign({}, l.gift, { fromName: l.sellerName }));
-      if (l.gift.id === "dog") dogState().last = { ts: Date.now(), price: l.price, cur: l.cur };
+      if (l.gift.id === "dog") dogState().last = { ts: Date.now(), price: l.price, cur: l.cur }; else if (l.gift.id === "bowl") econState().last.bowl = { ts: Date.now(), price: l.price, cur: l.cur };
       const net = l.cur === "stars" ? Math.floor(l.price * 0.95) : cutAmt(l.price * 0.95);
       queueGrant(me.id, seller || me, { kind: "gift", gift: Object.assign({}, l.gift, { fromName: l.sellerName }), fromName: l.sellerName, note: "Вы купили NFT «" + l.gift.name + " #" + l.gift.num + "»" });
       if (seller) queueGrant(seller.id, me, { kind: l.cur, amount: net, label: "Продажа NFT на маркете", note: "Ваш NFT «" + l.gift.name + " #" + l.gift.num + "» купили: +" + net + (l.cur === "stars" ? " ⭐" : " GRAM") });
@@ -592,7 +611,7 @@ const server = http.createServer(async (req, res) => {
         let g = cleanGift(content);
         if (!g) return send(res, 400, { error: "Неверный подарок" });
         if (!isOwner) {   // regular users can only send the six ordinary gifts at their real prices - no forged NFTs
-          if (!(g.id in BASE_PRICES) || g.id === "dog") return send(res, 400, { error: "Этот подарок отправить нельзя" });
+          if (!(g.id in BASE_PRICES) || NFT_SHOP_IDS.includes(g.id)) return send(res, 400, { error: "Этот подарок отправить нельзя" });
           if (soldOut(g.id)) return send(res, 409, { error: "Этот подарок распродан", ...econInfo().gifts[g.id] });
           g = Object.assign({}, g, { price: priceOf(g.id), crafted: false, variant: "", model: "", backdrop: null, pattern: null, num: 0, origin: "", modelPerm: 0, backdropPerm: 0, patternPerm: 0 });
         }
@@ -613,7 +632,7 @@ const server = http.createServer(async (req, res) => {
       if (limited("dogbuy:" + me.id, 10, 60000)) return send(res, 429, { error: "Слишком быстро" });
       const gid = b.id && String(b.id) !== "dog" ? String(b.id) : "dog";   // Resistance Dog, or any ordinary gift that the owner gave a limited supply
       if (!(gid in BASE_PRICES)) return send(res, 400, { error: "Неизвестный подарок" });
-      if (gid !== "dog" && supplyOf(gid) <= 0) return send(res, 400, { error: "У этого подарка нет тиража — отправь его обычным способом" });
+      if (!NFT_SHOP_IDS.includes(gid) && supplyOf(gid) <= 0) return send(res, 400, { error: "У этого подарка нет тиража — отправь его обычным способом" });
       if (soldOut(gid)) return send(res, 409, { error: (gid === "dog" ? "Resistance Dog" : "Этот подарок") + " распродан", ...econInfo().gifts[gid] });
       const dogPrice = priceOf(gid);
       const to = String(b.to || "").replace(/\D/g, "");
@@ -621,8 +640,8 @@ const server = http.createServer(async (req, res) => {
       if (to && to !== me.id) { target = db.users[to]; if (!target || db.revoked.includes(to)) return send(res, 404, { error: "Пользователь не найден" }); }
       bumpSold(gid, dogPrice);
       const anonymous = !!b.anonymous;
-      const isDog = gid === "dog";
-      const g = cleanGift(JSON.stringify({ id: gid, name: isDog ? "Resistance Dog" : String(b.name || gid), icon: isDog ? "🐶" : String(b.icon || "🎁"), price: dogPrice, bg: isDog ? "" : String(b.bg || ""), num: soldOf(gid), uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: isDog, anonymous, variant: isDog ? "original" : "",
+      const isDog = NFT_SHOP_IDS.includes(gid);   // "dog" / "bowl": NFT originals
+      const g = cleanGift(JSON.stringify({ id: gid, name: gid === "dog" ? "Resistance Dog" : gid === "bowl" ? "Creamy Bowl" : String(b.name || gid), icon: gid === "dog" ? "🐶" : gid === "bowl" ? "🍨" : String(b.icon || "🎁"), price: dogPrice, bg: isDog ? "" : String(b.bg || ""), num: soldOf(gid), uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: isDog, anonymous, variant: isDog ? "original" : "",
         comment: String(b.comment || "").slice(0, 100), fromName: me.name, date: new Date().toLocaleDateString("ru-RU") }));
       let delivered = false, mid = null;
       if (target) {
@@ -657,6 +676,21 @@ const server = http.createServer(async (req, res) => {
       db.devices[me.id] = keep; save();
       const gs = new Set(gone.map((d) => d.id)); const cs = clients.get(me.id); if (cs) for (const r of [...cs]) if (gs.has(r._sid)) { cs.delete(r); try { r.end(); } catch (e) {} }
       return send(res, 200, { ok: true, devices: keep.map((d) => ({ id: d.id, name: d.name, added: d.added, last: d.last, current: d.id === cur })) });
+    }
+
+    if (url.pathname === "/api/sync/push") {   // upload this device's data (balance, gifts, chats...) as the account's cloud copy
+      if (limited("syncpush:" + me.id, 10, 60000)) return send(res, 429, { error: "Слишком часто" });
+      const data = typeof b.data === "string" ? b.data : "";
+      if (!data || !/^(gz|raw):/.test(data.slice(0, 4))) return send(res, 400, { error: "Неверные данные" });
+      if (data.length > SYNC_MAX) return send(res, 413, { error: "Слишком много данных (" + Math.round(data.length / 1024) + " КБ, максимум " + Math.round(SYNC_MAX / 1024) + " КБ)" });
+      try { await syncSet(me.id, { ts: Date.now(), data }); } catch (e) { return send(res, 500, { error: "Не удалось сохранить" }); }
+      return send(res, 200, { ok: true, ts: Date.now(), size: data.length });
+    }
+    if (url.pathname === "/api/sync/pull") {
+      if (limited("syncpull:" + me.id, 10, 60000)) return send(res, 429, { error: "Слишком часто" });
+      const o = await syncGet(me.id);
+      if (!o || !o.data) return send(res, 404, { error: "Облачной копии ещё нет — сначала отправь её с устройства, где всё есть" });
+      return send(res, 200, { ts: o.ts, data: o.data });
     }
 
     if (url.pathname === "/api/econ/set") {   // owner only: price / supply (0 = unlimited) / upgrade cost / reset counter

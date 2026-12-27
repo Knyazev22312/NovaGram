@@ -60,12 +60,36 @@ function numberWithCode(cc) { let r = ""; for (let i = 0; i < 9 - cc.length; i++
 function randomNumber() { return makeNumber(String(crypto.randomInt(0, 1000000)).padStart(6, "0")); }
 const ADMIN_NUMBER = makeNumber("000000");
 // token = "<number>.<signature>": verifiable without the database, so sessions survive a server restart.
-const tokenFor = (n) => n + "." + hmac("tok:" + n).slice(0, 32);
+// Sessions: one per linked device. token = "<number>.<sessionId>.<signature>"; it only works while that session is still in db.devices[number],
+// so removing a device in the settings (or the admin reset) logs it out for real. Old tokens "<number>.<signature>" count as session "legacy".
+const sha = (x) => crypto.createHash("sha256").update(String(x)).digest("hex");
+const MAX_DEVICES = 5;
+const tokenFor = (n, sid) => sid ? n + "." + sid + "." + hmac("tok2:" + n + ":" + sid).slice(0, 32) : n + "." + hmac("tok:" + n).slice(0, 32);
+function parseToken(tok) {
+  if (typeof tok !== "string" || tok.length > 80) return null;
+  const parts = tok.split("."); if (parts.length < 2 || parts.length > 3) return null;
+  const n = parts[0]; if (!/^\d{1,15}$/.test(n)) return null;
+  const sid = parts.length === 3 ? parts[1] : "legacy";
+  if (!/^[a-z0-9]{1,16}$/.test(sid)) return null;
+  const want = tokenFor(n, parts.length === 3 ? sid : "");
+  const a = Buffer.from(want), b = Buffer.from(tok); if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return { n, sid };
+}
+const devicesOf = (n) => {
+  db.devices = db.devices || {};
+  if (!Array.isArray(db.devices[n])) {   // first look at an account from before multi-device: its single claimed device becomes session "legacy"
+    db.devices[n] = [];
+    if (db.claims && db.claims[n]) db.devices[n].push({ id: "legacy", h: sha(db.claims[n]), name: "Устройство", added: Date.now(), last: Date.now() });
+  }
+  return db.devices[n];
+};
+// One-time link codes: a signed-in device asks for one, the new device types it. 8 digits, 5 minutes, single use, 5 wrong tries kill it.
+const linkCodes = new Map();   // number -> { h, exp, tries }
+const tokenSid = (tok) => { const t = parseToken(tok); return t ? t.sid : null; };
 function userByToken(tok) {
-  if (typeof tok !== "string" || tok.length > 60) return null;
-  const i = tok.indexOf("."); if (i < 1) return null;
-  const n = tok.slice(0, i);
-  if (!/^\d{1,15}$/.test(n) || tokenFor(n) !== tok || db.revoked.includes(n) || !isIssued(n)) return null;
+  const t = parseToken(tok); if (!t) return null;
+  const n = t.n;
+  if (db.revoked.includes(n) || !isIssued(n) || !devicesOf(n).some((d) => d.id === t.sid)) return null;
   if (!db.users[n]) db.users[n] = { id: n, name: "Пользователь", username: "", bio: "", created: Date.now() };
   return db.users[n];
 }
@@ -120,7 +144,7 @@ function cleanGift(raw) {
   if (!g || typeof g !== "object" || !g.id) return null;
   const n = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
   return {
-    id: str(g.id, 24), name: str(g.name, 40), icon: str(g.icon, 8), price: n(g.price, 0, 1e6), bg: str(g.bg, 60),
+    id: str(g.id, 24), name: str(g.name, 40), icon: str(g.icon, 8), price: n(g.price, 0, 1e7), bg: str(g.bg, 60),
     num: n(g.num, 0, 1e9), uid: str(g.uid, 40), crafted: !!g.crafted, anonymous: !!g.anonymous,
     backdrop: g.backdrop ? { name: str(g.backdrop.name, 30), c1: str(g.backdrop.c1, 9), c2: str(g.backdrop.c2, 9) } : null,
     model: str(g.model, 20), pattern: g.pattern ? { name: str(g.pattern.name, 30), emoji: str(g.pattern.emoji, 8) } : null,
@@ -131,9 +155,26 @@ function cleanGift(raw) {
 const NFT_VARIANTS = ["original", "gold", "silver", "bronze"];
 const validNft = (g) => !!g && !!g.crafted && ((g.id === "trophy" && NFT_VARIANTS.includes(g.variant)) || (g.id === "dog" && /^[a-z0-9_]{1,24}$/.test(g.variant)));
 // Resistance Dog: limited collection, ONE shared counter for everybody (so the supply really runs out).
-const DOG_SUPPLY = 1000, DOG_PRICE = 100;
+// Economy: defaults here, owner overrides live in db.econ (price / supply / upgrade cost per gift) - the ONLY source of prices for everybody.
+const BASE_PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, rocket: 50, angel: 50, dog: 4000 };
+const BASE_SUPPLY = { dog: 1000 };          // everything else is unlimited by default
+const BASE_UPGRADE = { trophy: 25, dog: 50 };
+function econState() { db.econ = db.econ && typeof db.econ === "object" ? db.econ : {}; db.econ.gifts = db.econ.gifts || {}; db.econ.upgrade = db.econ.upgrade || {}; db.econ.sold = db.econ.sold || {}; db.econ.last = db.econ.last || {}; return db.econ; }
 function dogState() { db.dog = db.dog && typeof db.dog === "object" ? db.dog : { sold: 0, last: null }; return db.dog; }
-function dogInfo() { const d = dogState(); return { supply: DOG_SUPPLY, sold: d.sold, left: Math.max(0, DOG_SUPPLY - d.sold), price: DOG_PRICE, last: d.last }; }
+const priceOf = (id) => { const o = econState().gifts[id]; return o && Number.isFinite(o.price) ? o.price : BASE_PRICES[id]; };
+const supplyOf = (id) => { const o = econState().gifts[id]; return o && Number.isFinite(o.supply) ? o.supply : (BASE_SUPPLY[id] || 0); };   // 0 = unlimited
+const soldOf = (id) => id === "dog" ? dogState().sold : (econState().sold[id] || 0);
+const lastOf = (id) => id === "dog" ? dogState().last : (econState().last[id] || null);
+function bumpSold(id, price) { if (id === "dog") { const d = dogState(); d.sold += 1; d.last = { ts: Date.now(), price, cur: "stars" }; } else { const e = econState(); e.sold[id] = (e.sold[id] || 0) + 1; e.last[id] = { ts: Date.now(), price, cur: "stars" }; } }
+const soldOut = (id) => { const sp = supplyOf(id); return sp > 0 && soldOf(id) >= sp; };
+const upgradeOf = (id) => { const o = econState().upgrade[id]; return Number.isFinite(o) ? o : BASE_UPGRADE[id]; };
+function econInfo() {
+  const gifts = {};
+  for (const id of Object.keys(BASE_PRICES)) { const sp = supplyOf(id), sold = soldOf(id); gifts[id] = { price: priceOf(id), supply: sp, sold, left: sp > 0 ? Math.max(0, sp - sold) : 0, last: lastOf(id) }; }
+  const upgrade = {}; for (const id of Object.keys(BASE_UPGRADE)) upgrade[id] = upgradeOf(id);
+  return { gifts, upgrade };
+}
+function dogInfo() { const g = econInfo().gifts.dog; return { supply: g.supply, sold: g.sold, left: g.left, price: g.price, last: g.last }; }
 // Public showcase kept on the server too (so a gift shows in the profile right away, even if the receiver is offline).
 function showAdd(u, g) { if (!u || !g) return; u.gifts = Array.isArray(u.gifts) ? u.gifts : []; u.gifts.push(g); if (u.gifts.length > 60) u.gifts.shift(); }
 function showDel(u, id, crafted, variant, num) {
@@ -177,7 +218,8 @@ function push(number, event, payload) {
 }
 const cleanName = (s, max) => String(s || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, max);
 const cleanUsername = (s) => String(s || "").replace(/^@/, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 32);
-const usernameTaken = (uname, selfId) => uname && ((RESERVED.includes(uname) && selfId !== ownerNumber()) || Object.values(db.users).some((u) => u.username === uname && u.id !== selfId));
+// A name is taken when it is somebody else's main @username OR one of their extra usernames - always compared in lower case.
+const usernameTaken = (uname, selfId) => { uname = String(uname || "").toLowerCase(); return !!uname && ((RESERVED.includes(uname) && selfId !== ownerNumber()) || Object.values(db.users).some((u) => u.id !== selfId && (String(u.username || "").toLowerCase() === uname || (Array.isArray(u.extras) && u.extras.some((x) => String(x.name || "").toLowerCase() === uname))))); };
 const isAdminKey = (k) => typeof k === "string" && k.length === ADMIN_KEY.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(ADMIN_KEY));
 
 const ADMIN_PAGE = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>NovaGram admin</title>
@@ -229,7 +271,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "Access-Control-Allow-Origin": "*", "X-Accel-Buffering": "no" });
       res.write("retry: 3000\n\n");
       if (!clients.has(me.id)) clients.set(me.id, new Set());
-      { const old = clients.get(me.id); while (old.size >= 4) { const f = old.values().next().value; old.delete(f); try { f.end(); } catch (e) {} } }
+      { const old = clients.get(me.id); while (old.size >= 8) { const f = old.values().next().value; old.delete(f); try { f.end(); } catch (e) {} } }
+      res._sid = tokenSid(url.searchParams.get("token"));
       clients.get(me.id).add(res);
       res.write("event: hello\ndata: " + JSON.stringify({ me: pub(me), isOwner: me.id === ownerNumber() }) + "\n\n");
       for (const m of db.inbox[me.id] || []) res.write("event: message\ndata: " + JSON.stringify(m) + "\n\n");
@@ -255,6 +298,18 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { items: db.market.slice(-300).reverse().map((l) => ({ id: l.id, seller: l.seller, sellerName: l.sellerName, gift: l.gift, cur: l.cur, price: l.price, ts: l.ts, mine: l.seller === me.id })) });
     }
 
+    if (req.method === "GET" && url.pathname === "/api/econ") {
+      const me = userByToken(url.searchParams.get("token")); if (!me) return send(res, 401, { error: "bad token" });
+      if (limited("econ:" + me.id, 120, 60000)) return send(res, 429, { error: "too many requests" });
+      return send(res, 200, econInfo());
+    }
+    if (req.method === "GET" && url.pathname === "/api/username") {   // is this @name free for me? (main usernames AND extra usernames of everybody, case-insensitive)
+      const me = userByToken(url.searchParams.get("token")); if (!me) return send(res, 401, { error: "bad token" });
+      if (limited("uname:" + me.id, 60, 60000)) return send(res, 429, { error: "too many requests" });
+      const name = cleanUsername(url.searchParams.get("name"));
+      return send(res, 200, { name, free: !!name && !usernameTaken(name, me.id) });
+    }
+
     if (req.method === "GET" && url.pathname === "/api/dog") {
       const me = userByToken(url.searchParams.get("token")); if (!me) return send(res, 401, { error: "bad token" });
       if (limited("dog:" + me.id, 60, 60000)) return send(res, 429, { error: "too many requests" });
@@ -275,8 +330,24 @@ const server = http.createServer(async (req, res) => {
       const dev = String(b.deviceId || "").slice(0, 64);
       if (dev.length < 8) return send(res, 400, { error: "Обнови страницу и попробуй ещё раз" });
       db.claims = db.claims || {};
-      if (db.claims[n] && db.claims[n] !== dev) return send(res, 403, { error: "Этот номер уже активирован на другом устройстве. Если это твой номер — попроси администратора сбросить привязку." });
-      db.claims[n] = dev;
+      const devs = devicesOf(n), dh = sha(dev);
+      let entry = devs.find((d) => d.h === dh);
+      if (!entry) {
+        if (devs.length) {   // an account that already has a device: a NEW device must prove it with a one-time code from an old one
+          const code = String(b.linkCode || "").replace(/\D/g, "");
+          if (!code) return send(res, 403, { needCode: true, error: "Это новое устройство. Открой NovaGram на старом устройстве: Настройки → Устройства → «Подключить устройство» — и введи код." });
+          if (limited("linkfail:" + n, 10, 600000) || limited("linkip:" + ip, 20, 600000)) return send(res, 429, { error: "Слишком много попыток, подожди несколько минут" });
+          const lc = linkCodes.get(n);
+          const good = lc && Date.now() < lc.exp && lc.h.length === sha(code).length && crypto.timingSafeEqual(Buffer.from(lc.h), Buffer.from(sha(code)));
+          if (!good) { if (lc && ++lc.tries >= 5) linkCodes.delete(n); strike(ip, 8); return send(res, 403, { needCode: true, error: "Неверный или просроченный код" }); }
+          linkCodes.delete(n);   // single use
+          if (devs.length >= MAX_DEVICES) return send(res, 403, { error: "Уже подключено " + MAX_DEVICES + " устройств. Отключи одно в настройках на другом устройстве." });
+        }
+        entry = { id: crypto.randomBytes(6).toString("hex"), h: dh, name: cleanName(b.deviceName, 40) || "Устройство", added: Date.now(), last: Date.now() };
+        devs.push(entry);
+      }
+      entry.last = Date.now();
+      if (!db.claims[n]) db.claims[n] = "multi";
       const old = db.users[n] || {};
       const u = Object.assign({}, old, { id: n, name: cleanName(b.name, 40) || old.name || "Пользователь", username: old.username || "", bio: old.bio || "", created: old.created || Date.now() });
       const wanted = cleanUsername(b.username);
@@ -284,7 +355,7 @@ const server = http.createServer(async (req, res) => {
       if (n === ownerNumber()) u.username = "nova";
       else if (RESERVED.includes(u.username)) u.username = "";
       db.users[n] = u; save();
-      return send(res, 200, { token: tokenFor(n), me: pub(u), owner: ownerPub(), isOwner: n === ownerNumber() });
+      return send(res, 200, { token: tokenFor(n, entry.id), sid: entry.id, me: pub(u), owner: ownerPub(), isOwner: n === ownerNumber() });
     }
 
     if (url.pathname === "/api/issue" || url.pathname === "/api/list" || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner" || url.pathname === "/api/unclaim") {
@@ -313,7 +384,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (url.pathname === "/api/unclaim") {
         const n = String(b.number || "").replace(/\D/g, "");
-        if (db.claims) delete db.claims[n]; save();
+        if (db.claims) delete db.claims[n]; if (db.devices) delete db.devices[n]; save();
         return send(res, 200, { ok: true });
       }
       if (url.pathname === "/api/custom") {
@@ -329,7 +400,7 @@ const server = http.createServer(async (req, res) => {
         const set = clients.get(n); if (set) for (const r of set) r.end(); save();
         return send(res, 200, { ok: true });
       }
-      return send(res, 200, { adminNumber: ADMIN_NUMBER, owner: ownerNumber(), users: Object.values(db.users).map((u) => ({ id: u.id, name: u.name, username: u.username, revoked: db.revoked.includes(u.id), claimed: !!(db.claims && db.claims[u.id]) })) });
+      return send(res, 200, { adminNumber: ADMIN_NUMBER, owner: ownerNumber(), users: Object.values(db.users).map((u) => ({ id: u.id, name: u.name, username: u.username, revoked: db.revoked.includes(u.id), claimed: !!(db.claims && db.claims[u.id]) || devicesOf(u.id).length > 0 })) });
     }
 
     const me = userByToken(b.token);
@@ -364,11 +435,11 @@ const server = http.createServer(async (req, res) => {
       const isFake = !!(me.marks && me.marks.label === "fake");
       if (isFake && b.bioEdit) return send(res, 403, { error: FAKE_MSG, me: pub(me) });
       if (!isFake && b.bio !== undefined) me.bio = cleanName(b.bio, 140);
+      const rejected = [];
       const wanted = nowOwner ? "nova" : cleanUsername(b.username);
       if (wanted !== me.username) {
-        if (wanted && usernameTaken(wanted, me.id)) return send(res, 409, { error: "Этот username занят", me: pub(me) });
-        if (me.username && me.synced) me.upd.username = Date.now();
-        me.username = wanted;
+        if (wanted && usernameTaken(wanted, me.id)) rejected.push(wanted);
+        else { if (me.username && me.synced) me.upd.username = Date.now(); me.username = wanted; }
       }
       if (b.avatar !== undefined) {
         const av = b.avatar === "" ? "" : cleanAvatar(b.avatar);
@@ -379,16 +450,19 @@ const server = http.createServer(async (req, res) => {
       if (b.gifts !== undefined) {
         let gj = null; try { gj = typeof b.gifts === "string" ? JSON.parse(b.gifts) : b.gifts; } catch (e) {}
         const arr = gj && Array.isArray(gj.list) ? gj.list.slice(0, 60) : [];
-        const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, rocket: 50, angel: 50 };
         const out = [];
-        for (const x of arr) { const g = cleanGift(JSON.stringify(x || {})); if (g && (validNft(g) || (g.id in PRICES && !g.crafted))) out.push(g); }
+        for (const x of arr) { const g = cleanGift(JSON.stringify(x || {})); if (g && (validNft(g) || (g.id in BASE_PRICES && g.id !== "dog" && !g.crafted))) out.push(g); }
         me.gifts = out; me.giftPins = Math.max(0, Math.min(out.length, Math.floor(Number(gj && gj.pins) || 0)));
       }
       if (b.rating !== undefined) me.rating = Math.max(-1, Math.min(1000000000, Math.floor(Number(b.rating) || 0)));
-      if (b.extras !== undefined) me.extras = nowOwner ? cleanExtras(b.extras, 100) : userExtras(b.extras, me.extras);
+      if (b.extras !== undefined) {
+        const ex = nowOwner ? cleanExtras(b.extras, 100) : userExtras(b.extras, me.extras);
+        const mine = String(me.username || "").toLowerCase();
+        me.extras = ex.filter((x) => { const k = x.name.toLowerCase(); if (x.granted && !nowOwner) return true; if (k === mine || usernameTaken(k, me.id)) { if (!rejected.includes(k) && k !== mine) rejected.push(k); return false; } return true; });
+      }
       if (nowOwner) { if (b.badge !== undefined) me.badge = cleanBadge(b.badge); if (b.marks !== undefined) me.marks = cleanMarks(b.marks); }
       me.synced = true;
-      save(); return send(res, 200, { me: pub(me), isOwner: nowOwner });
+      save(); return send(res, 200, { me: pub(me), isOwner: nowOwner, rejected });
     }
 
     if (url.pathname === "/api/grant") {
@@ -406,7 +480,7 @@ const server = http.createServer(async (req, res) => {
         const value = Math.max(0, Math.min(1e12, Number(b.value) || 0));
         if (kind === "extra_del") { if (i >= 0) target.extras.splice(i, 1); }
         else if (i >= 0) { target.extras[i].value = value; target.extras[i].granted = true; }
-        else if (kind === "extra_add") { if (target.extras.length >= 100) return send(res, 400, { error: "Слишком много" }); target.extras.push({ name, createdAt: Date.now(), value, granted: true }); }
+        else if (kind === "extra_add") { if (usernameTaken(name, t)) return send(res, 409, { error: "Этот юзернейм уже занят другим пользователем" }); if (target.extras.length >= 100) return send(res, 400, { error: "Слишком много" }); target.extras.push({ name, createdAt: Date.now(), value, granted: true }); }
         else return send(res, 404, { error: "Такого юзернейма у пользователя нет" });
         save(); push(t, "profile", { me: pub(target) });
         return send(res, 200, { ok: true, extras: target.extras });
@@ -439,7 +513,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/delete") {
         if (t === me.id) return send(res, 400, { error: "Себя удалить нельзя" });
         const set0 = clients.get(t); if (set0) for (const r of set0) r.end();
-        delete db.users[t]; delete db.inbox[t]; if (db.claims) delete db.claims[t];
+        delete db.users[t]; delete db.inbox[t]; if (db.claims) delete db.claims[t]; if (db.devices) delete db.devices[t];
         if (!db.revoked.includes(t)) db.revoked.push(t);
         save(); return send(res, 200, { ok: true });
       }
@@ -518,10 +592,11 @@ const server = http.createServer(async (req, res) => {
         let g = cleanGift(content);
         if (!g) return send(res, 400, { error: "Неверный подарок" });
         if (!isOwner) {   // regular users can only send the six ordinary gifts at their real prices - no forged NFTs
-          const PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, rocket: 50, angel: 50 };
-          if (!(g.id in PRICES)) return send(res, 400, { error: "Этот подарок отправить нельзя" });
-          g = Object.assign({}, g, { price: PRICES[g.id], crafted: false, variant: "", model: "", backdrop: null, pattern: null, num: 0, origin: "", modelPerm: 0, backdropPerm: 0, patternPerm: 0 });
+          if (!(g.id in BASE_PRICES) || g.id === "dog") return send(res, 400, { error: "Этот подарок отправить нельзя" });
+          if (soldOut(g.id)) return send(res, 409, { error: "Этот подарок распродан", ...econInfo().gifts[g.id] });
+          g = Object.assign({}, g, { price: priceOf(g.id), crafted: false, variant: "", model: "", backdrop: null, pattern: null, num: 0, origin: "", modelPerm: 0, backdropPerm: 0, patternPerm: 0 });
         }
+        if (!isOwner) bumpSold(g.id, g.price);
         content = JSON.stringify(g);
         showAdd(target, g);
       }
@@ -536,16 +611,19 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === "/api/dog/buy") {   // buy one Resistance Dog (Original) for yourself or send it to somebody; the server hands out the number
       if (limited("dogbuy:" + me.id, 10, 60000)) return send(res, 429, { error: "Слишком быстро" });
-      const d = dogState();
-      if (d.sold >= DOG_SUPPLY) return send(res, 409, { error: "Resistance Dog распродан", ...dogInfo() });
+      const gid = b.id && String(b.id) !== "dog" ? String(b.id) : "dog";   // Resistance Dog, or any ordinary gift that the owner gave a limited supply
+      if (!(gid in BASE_PRICES)) return send(res, 400, { error: "Неизвестный подарок" });
+      if (gid !== "dog" && supplyOf(gid) <= 0) return send(res, 400, { error: "У этого подарка нет тиража — отправь его обычным способом" });
+      if (soldOut(gid)) return send(res, 409, { error: (gid === "dog" ? "Resistance Dog" : "Этот подарок") + " распродан", ...econInfo().gifts[gid] });
+      const dogPrice = priceOf(gid);
       const to = String(b.to || "").replace(/\D/g, "");
       let target = null;
       if (to && to !== me.id) { target = db.users[to]; if (!target || db.revoked.includes(to)) return send(res, 404, { error: "Пользователь не найден" }); }
-      d.sold += 1;
+      bumpSold(gid, dogPrice);
       const anonymous = !!b.anonymous;
-      const g = cleanGift(JSON.stringify({ id: "dog", name: "Resistance Dog", icon: "🐶", price: DOG_PRICE, bg: "", num: d.sold, uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: true, anonymous, variant: "original",
+      const isDog = gid === "dog";
+      const g = cleanGift(JSON.stringify({ id: gid, name: isDog ? "Resistance Dog" : String(b.name || gid), icon: isDog ? "🐶" : String(b.icon || "🎁"), price: dogPrice, bg: isDog ? "" : String(b.bg || ""), num: soldOf(gid), uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: isDog, anonymous, variant: isDog ? "original" : "",
         comment: String(b.comment || "").slice(0, 100), fromName: me.name, date: new Date().toLocaleDateString("ru-RU") }));
-      d.last = { ts: Date.now(), price: DOG_PRICE, cur: "stars" };
       let delivered = false, mid = null;
       if (target) {
         showAdd(target, g);
@@ -556,7 +634,45 @@ const server = http.createServer(async (req, res) => {
         save();
         delivered = push(to, "message", m);
       } else save();
-      return send(res, 200, { ok: true, gift: g, id: mid, delivered, ...dogInfo() });
+      return send(res, 200, { ok: true, gift: g, id: mid, delivered, ...econInfo().gifts[gid], price: dogPrice });
+    }
+
+    if (url.pathname === "/api/link/create") {   // a signed-in device asks for a one-time code to link another device
+      if (limited("linkmk:" + me.id, 5, 600000)) return send(res, 429, { error: "Слишком много кодов, подожди немного" });
+      if (devicesOf(me.id).length >= MAX_DEVICES) return send(res, 400, { error: "Уже подключено " + MAX_DEVICES + " устройств — сначала отключи одно" });
+      const code = String(crypto.randomInt(0, 100000000)).padStart(8, "0");
+      linkCodes.set(me.id, { h: sha(code), exp: Date.now() + 300000, tries: 0 });
+      return send(res, 200, { code, expiresIn: 300 });
+    }
+    if (url.pathname === "/api/devices") {
+      const cur = tokenSid(b.token);
+      return send(res, 200, { devices: devicesOf(me.id).map((d) => ({ id: d.id, name: d.name, added: d.added, last: d.last, current: d.id === cur })), max: MAX_DEVICES });
+    }
+    if (url.pathname === "/api/devices/revoke") {   // log a device out for real (its token stops working at once); id "others" = everything except this device
+      const cur = tokenSid(b.token); const devs = devicesOf(me.id);
+      const id = String(b.id || "");
+      const keep = id === "others" ? devs.filter((d) => d.id === cur) : devs.filter((d) => d.id !== id);
+      if (keep.length === devs.length) return send(res, 404, { error: "Такого устройства нет" });
+      const gone = devs.filter((d) => !keep.includes(d));
+      db.devices[me.id] = keep; save();
+      const gs = new Set(gone.map((d) => d.id)); const cs = clients.get(me.id); if (cs) for (const r of [...cs]) if (gs.has(r._sid)) { cs.delete(r); try { r.end(); } catch (e) {} }
+      return send(res, 200, { ok: true, devices: keep.map((d) => ({ id: d.id, name: d.name, added: d.added, last: d.last, current: d.id === cur })) });
+    }
+
+    if (url.pathname === "/api/econ/set") {   // owner only: price / supply (0 = unlimited) / upgrade cost / reset counter
+      if (!isOwner) return send(res, 403, { error: "Только владелец" });
+      const e = econState(); const id = String(b.id || "");
+      if (b.upgradeFor !== undefined) {
+        const uid = String(b.upgradeFor); if (!(uid in BASE_UPGRADE)) return send(res, 400, { error: "Неизвестная коллекция" });
+        const c = Math.round(Number(b.cost)); if (!(c >= 0 && c <= 1e7)) return send(res, 400, { error: "Неверная цена" });
+        e.upgrade[uid] = c; save(); return send(res, 200, { ok: true, ...econInfo() });
+      }
+      if (!(id in BASE_PRICES)) return send(res, 400, { error: "Неизвестный подарок" });
+      const o = e.gifts[id] = e.gifts[id] || {};
+      if (b.price !== undefined) { const p = Math.round(Number(b.price)); if (!(p >= 1 && p <= 1e7)) return send(res, 400, { error: "Цена от 1 до 10 000 000" }); o.price = p; }
+      if (b.supply !== undefined) { const sp = Math.round(Number(b.supply)); if (!(sp >= 0 && sp <= 1e7)) return send(res, 400, { error: "Тираж от 0 (без лимита) до 10 000 000" }); o.supply = sp; }
+      if (b.resetSold) { if (id === "dog") { const d = dogState(); d.sold = 0; d.last = null; } else { e.sold[id] = 0; delete e.last[id]; } }
+      save(); return send(res, 200, { ok: true, ...econInfo() });
     }
 
     if (url.pathname === "/api/support") {   // "Отправить сообщение администрации?" -> Да: lands in the owner's inbox as a normal chat message from this user

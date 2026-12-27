@@ -1284,16 +1284,19 @@ const NFT_MODELS = [
 ];
 const NFT_VARIANTS = [{ id: "original", name: "Original", color: "#94a3b8" }, ...NFT_MODELS];
 // Resistance Dog: second NFT collection. "Original" is bought in the gift shop (limited supply, counted ON THE SERVER for everybody);
-// upgrading (2500 ⭐) rolls one of the models. permille = rarity weight from models.json. Only models that have /anims/dog_<id>.json are listed:
+// upgrading (50 ⭐) rolls one of the models. permille = rarity weight from models.json. Only models that have /anims/dog_<id>.json are listed:
 // to add a model, put dog_<id>.json into the anims folder and add one line here.
-const DOG_SUPPLY = 1000, DOG_PRICE =2000, DOG_UPGRADE_COST = 2500;
+const DOG_SUPPLY = 1000, DOG_PRICE = 4000, DOG_UPGRADE_COST = 50;   // only fallbacks: the real price / supply / upgrade cost come from the server (admin -> Экономика)
+const ECON = { gifts: {}, upgrade: {} };   // server economy overrides, filled by applyEcon()
+function applyEcon(e) { if (e && e.gifts) { ECON.gifts = e.gifts; ECON.upgrade = e.upgrade || {}; } }
+function effPrice(g) { const e = g && ECON.gifts[g.id]; return e && e.price > 0 ? e.price : (g ? g.price : 0); }
 const NFT_DOG = { id: "dog", name: "Resistance Dog", icon: "🐶", price: DOG_PRICE, bg: "from-slate-600 to-slate-900", nft: true };
 const DOG_MODELS = [
   { id: "loki", name: "Loki", permille: 4, color: "#a3e635" },
   { id: "hacker", name: "Hacker", permille: 13, color: "#38bdf8" },
   { id: "emerald", name: "Emerald", permille: 3, color: "#34d399" },
 ];
-function nftColl(id) { return id === "dog" ? { def: NFT_DOG, models: DOG_MODELS, upgrade: DOG_UPGRADE_COST } : { def: NFT_TROPHY, models: NFT_MODELS, upgrade: 25 }; }
+function nftColl(id) { const u = ECON.upgrade[id === "dog" ? "dog" : "trophy"]; return id === "dog" ? { def: NFT_DOG, models: DOG_MODELS, upgrade: Number.isFinite(u) ? u : DOG_UPGRADE_COST } : { def: NFT_TROPHY, models: NFT_MODELS, upgrade: Number.isFinite(u) ? u : 25 }; }
 function nftKey(g) { return g && g.id === "dog" ? "dog_" + g.variant : (g && g.variant); }   // key of the Lottie file of an NFT
 const ALL_GIFT_DEFS = [...GIFTS, NFT_TROPHY, NFT_DOG];
 const NFT_ORIGINAL_BD = { name: "Graphite", c1: "#64748b", c2: "#0f172a" };
@@ -1767,8 +1770,10 @@ function MarketPane({ accent, onLoad, onBuy, onCancel, starsBalance, gramBalance
 
 function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, onUpgrade, onBack, onFind, onAddFound, dailyInfo, gramBalance, onMarketLoad, onMarketBuy, onMarketCancel, onDogInfo }) {
   const [tab, setTab] = useState("shop");
-  const [dogInfo, setDogInfo] = useState(null);
-  useEffect(() => { if (!onDogInfo) return; let dead = false; onDogInfo().then((d) => { if (!dead && d && !d.error) setDogInfo(d); }).catch(() => {}); return () => { dead = true; }; }, []);
+  const [econ, setEcon] = useState(null);
+  useEffect(() => { if (!onDogInfo) return; let dead = false; onDogInfo().then((d) => { if (!dead && d && !d.error && d.gifts) setEcon(d); }).catch(() => {}); return () => { dead = true; }; }, []);
+  const gInfo = (id) => (econ && econ.gifts && econ.gifts[id]) || null;   // {price, supply, sold, left, last} straight from the server
+  const gPrice = (g) => { const i = gInfo(g.id); return i && i.price > 0 ? i.price : g.price; };
   const people = chats.filter((c) => c.kind === "personal" && !c.bot);
   const selfChat = people.find((c) => c.saved);
   const [to, setTo] = useState(selfChat ? selfChat.id : (people[0] && people[0].id));
@@ -1788,6 +1793,7 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
   const mine = (receivedGifts && receivedGifts.me) || [];
   const originals = mine.filter((e) => e.gift && e.gift.crafted && e.gift.variant === "original");
   const target = people.find((c) => c.id === to);
+  const pInfo = picked ? gInfo(picked.id) : null, pPrice = picked ? gPrice(picked) : 0;
   const list = people.filter((c) => !q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase()));
   const send = () => { if (!picked || !target) return; onSend(picked, { comment, anonymous: anon, chatId: target.id }); setPicked(null); setComment(""); setAnon(false); };
   return (
@@ -1836,48 +1842,44 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
               <button onClick={() => setPicked(GIFTS[Math.floor(Math.random() * GIFTS.length)])} className="text-xs text-cyan-400">🎲 Случайный</button>
             </div>
             <div className="grid grid-cols-3 gap-2.5">
-              {GIFTS.map((g) => (
-                <button key={g.id} onClick={() => setPicked(g)} className="flex flex-col items-stretch rounded-2xl bg-slate-800/50 p-1.5 text-center hover:scale-[1.03] active:scale-95 transition-transform">
-                  <GiftArt gift={g} size="sm" preview />
-                  <span className="text-white text-[11px] font-medium truncate mt-1.5">{g.name}</span>
-                  <span className="text-amber-300 text-xs font-semibold">⭐ {g.price}</span>
-                </button>
-              ))}
-              {(() => {
-                const dg = { ...NFT_DOG, crafted: true, variant: "original", num: 0, price: (dogInfo && dogInfo.price) || DOG_PRICE };
-                const left = dogInfo ? dogInfo.left : null, out = left === 0;
-                const pct = left == null ? 0 : left <= 0 ? 0 : Math.max(3, Math.min(100, left / DOG_SUPPLY * 100));
+              {[...GIFTS, { ...NFT_DOG, crafted: true, variant: "original", num: 0 }].map((g) => {
+                const gi = gInfo(g.id), isDog = g.id === "dog";
+                const limited = (gi && gi.supply > 0) || (isDog && !gi);
+                const left = gi && gi.supply > 0 ? gi.left : null, out = gi && gi.supply > 0 && gi.left <= 0;
+                const pct = left == null ? 0 : left <= 0 ? 0 : Math.max(3, Math.min(100, left / gi.supply * 100));
                 return (
-                  <button key="dog" onClick={() => setPicked(dg)} className="flex flex-col items-stretch rounded-2xl bg-slate-800/50 p-1.5 text-center hover:scale-[1.03] active:scale-95 transition-transform">
+                  <button key={g.id} onClick={() => setPicked(g)} className="flex flex-col items-stretch rounded-2xl bg-slate-800/50 p-1.5 text-center hover:scale-[1.03] active:scale-95 transition-transform">
                     <div className="relative">
-                      <GiftArt gift={dg} size="sm" preview />
+                      <GiftArt gift={g} size="sm" preview />
                       {out && <span className="absolute top-1.5 right-1.5 text-[10px] font-extrabold text-white px-1.5 py-0.5 rounded-md" style={{ background: "#ef4444", boxShadow: "0 1px 6px rgba(239,68,68,.6)" }}>Продано</span>}
-                      <div className="absolute bottom-2 inset-x-2 flex items-center gap-1.5">
-                        <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.22)" }}><div className="h-full rounded-full" style={{ width: pct + "%", background: "linear-gradient(90deg,#38bdf8,#7dd3fc)", transition: "width .5s" }} /></div>
-                        <span className="text-[10px] font-semibold text-white leading-none" style={{ textShadow: "0 1px 2px rgba(0,0,0,.6)" }}>{left == null ? "…" : left}</span>
-                      </div>
+                      {limited && (
+                        <div className="absolute bottom-2 inset-x-2 flex items-center gap-1.5">
+                          <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.22)" }}><div className="h-full rounded-full" style={{ width: pct + "%", background: "linear-gradient(90deg,#38bdf8,#7dd3fc)", transition: "width .5s" }} /></div>
+                          <span className="text-[10px] font-semibold text-white leading-none" style={{ textShadow: "0 1px 2px rgba(0,0,0,.6)" }}>{left == null ? "…" : left}</span>
+                        </div>
+                      )}
                     </div>
-                    <span className="text-white text-[11px] font-medium truncate mt-1.5">{dg.name}</span>
-                    <span className="text-amber-300 text-xs font-semibold">{out ? "Продано" : "⭐ " + dg.price}</span>
+                    <span className="text-white text-[11px] font-medium truncate mt-1.5">{g.name}</span>
+                    <span className="text-amber-300 text-xs font-semibold">{out ? "Продано" : "⭐ " + gPrice(g)}</span>
                   </button>
                 );
-              })()}
+              })}
             </div>
           </React.Fragment>
         ) : (
           <div className="mt-4">
             <button onClick={() => setPicked(null)} className="text-xs text-slate-400 mb-2">‹ Другой подарок</button>
             <div className="w-44 mx-auto mb-3"><GiftArt gift={picked} size="lg" preview /></div>
-            {picked.id === "dog" && (
+            {(pInfo && pInfo.supply > 0) || (picked.id === "dog" && !pInfo) ? (
               <div className="text-center mb-3">
-                <p className="text-xs text-slate-400">{dogInfo ? (dogInfo.left > 0 ? "Осталось " + dogInfo.left + " из " + dogInfo.supply : "Все " + dogInfo.supply + " проданы") : "Загружаем остаток…"}</p>
+                <p className="text-xs text-slate-400">{pInfo ? (pInfo.left > 0 ? "Осталось " + pInfo.left + " из " + pInfo.supply : "Все " + pInfo.supply + " проданы") : "Загружаем остаток…"}</p>
               </div>
-            )}
-            {picked.id === "dog" && dogInfo && dogInfo.left <= 0 ? (
+            ) : null}
+            {pInfo && pInfo.supply > 0 && pInfo.left <= 0 ? (
               <div className="rounded-2xl bg-slate-800/60 divide-y divide-slate-700/60 text-sm">
                 <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Статус</span><span className="font-bold" style={{ color: "#ef4444" }}>Продано</span></div>
-                <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Последняя покупка</span><span className="text-slate-100">{dogInfo.last ? new Date(dogInfo.last.ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}</span></div>
-                <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Стоимость покупки</span><span className="text-amber-300 font-semibold">{dogInfo.last ? (dogInfo.last.cur === "gram" ? dogInfo.last.price + " GRAM" : "⭐ " + dogInfo.last.price) : "—"}</span></div>
+                <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Последняя покупка</span><span className="text-slate-100">{pInfo.last ? new Date(pInfo.last.ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}</span></div>
+                <div className="flex justify-between px-3 py-2"><span className="text-slate-400">Стоимость покупки</span><span className="text-amber-300 font-semibold">{pInfo.last ? (pInfo.last.cur === "gram" ? pInfo.last.price + " GRAM" : "⭐ " + pInfo.last.price) : "—"}</span></div>
               </div>
             ) : (
             <React.Fragment>
@@ -1887,8 +1889,8 @@ function GiftShopScreen({ accent, chats, starsBalance, receivedGifts, onSend, on
               <span className="text-sm text-slate-300">Скрыть моё имя</span>
               <Switch checked={anon} onChange={() => setAnon(!anon)} accent={accent} />
             </div>
-            <button onClick={send} disabled={!target || starsBalance < picked.price || (picked.id === "dog" && !dogInfo)} className="w-full mt-1 py-3 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>
-              {starsBalance < picked.price ? "Не хватает ⭐ (нужно " + picked.price + ")" : "Отправить за ⭐ " + picked.price}
+            <button onClick={send} disabled={!target || starsBalance < pPrice || (picked.id === "dog" && !pInfo)} className="w-full mt-1 py-3 rounded-xl text-white text-sm font-semibold disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>
+              {starsBalance < pPrice ? "Не хватает ⭐ (нужно " + pPrice + ")" : "Отправить за ⭐ " + pPrice}
             </button>
             </React.Fragment>
             )}
@@ -3304,6 +3306,7 @@ const SETTINGS_GROUPS = [
       { icon: IconLock, label: "Конфиденциальность", labelKey: "settings.privacy", chipBg: "bg-emerald-950", chipText: "text-emerald-400", action: "privacy" },
       { icon: IconSmartphone, label: "Устройства", labelKey: "settings.devices", chipBg: "bg-cyan-950", chipText: "text-cyan-400", action: "devices", badge: "new" },
       { icon: IconLock, label: "Код-пароль", labelKey: "settings.passcode", chipBg: "bg-orange-950", chipText: "text-orange-400", action: "passcode", badge: "new" },
+      { icon: IconSnow, label: "Снег", labelKey: "settings.snow", chipBg: "bg-sky-950", chipText: "text-sky-300", action: "snow", badge: "new" },
       { icon: IconPalette, label: "Оформление", labelKey: "settings.appearance", chipBg: "bg-fuchsia-950", chipText: "text-fuchsia-400", action: "appearance" },
       { icon: IconDatabase, label: "Данные и память", labelKey: "settings.data", chipBg: "bg-sky-950", chipText: "text-sky-400", action: "data" },
       { icon: IconGlobe, label: "Язык приложения", labelKey: "settings.language", chipBg: "bg-rose-950", chipText: "text-rose-400", action: "language" },
@@ -3333,7 +3336,7 @@ function formatPhone(digits) {
 }
 
 /* ---------- screens ---------- */
-function LoginScreen({ countryCode, setCountryCode, phone, setPhone, onContinue, accent, appIconId, profile, serverUrl, onChangeServer }) {
+function LoginScreen({ countryCode, setCountryCode, phone, setPhone, onContinue, accent, appIconId, profile, serverUrl, onChangeServer, needCode, linkCode, setLinkCode }) {
   const t = useT();
   const valid = serverUrl ? (countryCode + phone).length >= 1 : phone.length >= 5;
   const hasCustomBg = profile && profile.bannerId && profile.bannerId !== "none";
@@ -3395,9 +3398,17 @@ function LoginScreen({ countryCode, setCountryCode, phone, setPhone, onContinue,
             </div>
           </div>
 
+          {needCode && (
+            <div className="rounded-xl border border-cyan-900/60 px-4 py-3" style={{ backgroundColor: "rgba(8,47,73,0.35)" }}>
+              <p className="text-xs text-cyan-200 mb-2">Это новое устройство. На старом открой Настройки → Устройства → «Получить код» и введи его здесь.</p>
+              <input type="text" inputMode="numeric" autoComplete="one-time-code" placeholder="Код из 8 цифр" value={linkCode}
+                onChange={(e) => setLinkCode(digitsOnly(e.target.value).slice(0, 8))} onKeyDown={handleKeyDown}
+                className="w-full bg-transparent text-white py-2 outline-none text-lg tracking-widest placeholder-slate-600" />
+            </div>
+          )}
           <button
             onClick={onContinue}
-            disabled={!valid}
+            disabled={!valid || (needCode && linkCode.length < 8)}
             style={valid ? { background: accentGradient(accent, 90), boxShadow: "0 10px 30px -8px rgba(59,130,246,0.6)" } : undefined}
             className={"mt-2 w-full py-3 rounded-xl font-medium text-white transition-all " +
               (valid ? "hover:opacity-90" : "bg-slate-800 text-slate-500 cursor-not-allowed")}
@@ -4099,53 +4110,98 @@ function ChatFoldersScreen({ folderOrder, hiddenFolders, onSave, onBack, accent 
 // Telegram-like profile header: the round avatar grows into a full-width photo at the top (content slides down),
 // swipe up / scroll collapses it, pulling down expands it. `onOpenViewer` is called when the expanded photo is tapped.
 function HeroAvatar({ src, size, exp, setExp, onOpenViewer, onNoPhoto, extra, children, mb }) {
+  // Telegram-like profile photo: progress p (0 = round avatar, 1 = full-width photo) is driven from JS, so a tap animates it with an
+  // ease-out curve and a pull-down / swipe-up drag makes the photo follow the finger. p is also published as CSS variables (--hp, --hdx)
+  // on the parent, so the name (and the camera button) glide along instead of jumping.
   const sz = size || 96;
-  const ref = useRef(null);
-  const [geo, setGeo] = useState({ w: 0, top: 0, h: 0 });
+  const ref = useRef(null), kidsRef = useRef(null), imgRef = useRef(null), shadeRef = useRef(null);
+  const st = useRef({ p: 0, geo: { w: 0, top: 0, h: 0 }, dx: 0, raf: 0, drag: false }).current;
+  const cb = useRef({}); cb.current = { src, setExp, sz, mb };
   const measure = () => {
-    const el = ref.current; if (!el || !el.parentElement) return null;
+    const el = ref.current; if (!el || !el.parentElement) return;
     const par = el.parentElement; const sc = el.closest(".overflow-y-auto");
     const w = par.clientWidth;
     const top = sc ? el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop : 0;
-    const h = Math.min(w * 1.02, window.innerHeight * 0.58);
-    return { w, top, h };
+    st.geo = { w, top, h: Math.min(w * 1.02, window.innerHeight * 0.58) };
+    const nm = par.querySelector("[data-hero-name]");
+    if (nm && st.p < 0.01) {
+      const r = nm.getBoundingClientRect(), pr = par.getBoundingClientRect();
+      st.dx = 16 - ((r.left - pr.left) + (parseFloat(getComputedStyle(nm).paddingLeft) || 0));
+    }
   };
-  const expand = () => { if (!src) return; const g = measure(); if (g) { setGeo(g); setExp(true); } };
+  const apply = (p) => {
+    const el = ref.current; if (!el) return;
+    st.p = p; const g = st.geo, c = cb.current;
+    el.style.width = p <= 0 ? c.sz + "px" : (c.sz + (g.w - c.sz) * p) + "px";
+    el.style.height = p <= 0 ? c.sz + "px" : (c.sz + (g.h - c.sz) * p) + "px";
+    el.style.marginTop = p <= 0 ? "0px" : (-g.top * p) + "px";
+    el.style.marginBottom = ((c.mb || 0) * (1 - p)) + "px";
+    el.style.zIndex = p > 0 ? "1" : "";
+    if (kidsRef.current) kidsRef.current.style.opacity = String(Math.max(0, 1 - p * 2.4));
+    if (imgRef.current) { imgRef.current.style.opacity = String(Math.min(1, p * 3)); imgRef.current.style.borderRadius = (c.sz / 2 * Math.max(0, 1 - p * 1.35)) + "px"; }
+    if (shadeRef.current) shadeRef.current.style.opacity = String(p);
+    const par = el.parentElement; if (par) { par.style.setProperty("--hp", String(p)); par.style.setProperty("--hdx", st.dx + "px"); }
+  };
+  const animateTo = (target) => {
+    cancelAnimationFrame(st.raf);
+    const p0 = st.p, d = Math.abs(target - p0);
+    cb.current.setExp(target === 1);
+    if (d < 0.001) { apply(target); return; }
+    const dur = 140 + 260 * d, t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - t, 3.2);
+      apply(p0 + (target - p0) * e);
+      if (t < 1) st.raf = requestAnimationFrame(step);
+    };
+    st.raf = requestAnimationFrame(step);
+  };
+  const expand = () => { if (!cb.current.src) return; measure(); animateTo(1); };
   useEffect(() => {
     const el = ref.current; const sc = el && el.closest(".overflow-y-auto"); if (!sc) return;
-    let y0 = null;
-    const ts = (e) => { y0 = e.touches[0].clientY; };
+    let y0 = null, startP = 0, active = false;
+    const R = 190;   // finger travel (px) for a full expand
+    const ts = (e) => { y0 = e.touches[0].clientY; active = false; startP = st.p; cancelAnimationFrame(st.raf); };
     const tm = (e) => {
-      if (y0 == null) return; const dy = e.touches[0].clientY - y0;
-      if (exp && dy < -28) { y0 = null; setExp(false); }
-      else if (!exp && src && dy > 46 && sc.scrollTop <= 0) { y0 = null; expand(); }
+      if (y0 == null || !cb.current.src) return;
+      const dy = e.touches[0].clientY - y0;
+      if (!active) {
+        const pullDown = st.p < 0.5 && dy > 8 && sc.scrollTop <= 0;
+        const swipeUp = st.p >= 0.5 && dy < -8;
+        if (!pullDown && !swipeUp) return;
+        active = true; if (st.p < 0.01) measure(); startP = st.p; y0 = e.touches[0].clientY;
+      }
+      if (e.cancelable) e.preventDefault();
+      const d2 = e.touches[0].clientY - y0;
+      apply(Math.max(0, Math.min(1, startP + d2 / R)));
     };
-    const sk = () => { if (exp && sc.scrollTop > 30) setExp(false); };
-    sc.addEventListener("touchstart", ts, { passive: true }); sc.addEventListener("touchmove", tm, { passive: true }); sc.addEventListener("scroll", sk, { passive: true });
-    return () => { sc.removeEventListener("touchstart", ts); sc.removeEventListener("touchmove", tm); sc.removeEventListener("scroll", sk); };
-  }, [exp, src]);
-  const ease = "cubic-bezier(.22,.8,.24,1)"; const dur = ".3s";
+    const te = () => {
+      if (y0 == null) return; y0 = null;
+      if (active) { active = false; animateTo(st.p > (startP < 0.5 ? 0.3 : 0.7) ? 1 : 0); }
+    };
+    const sk = () => { if (st.p > 0.9 && sc.scrollTop > 30) animateTo(0); };
+    sc.addEventListener("touchstart", ts, { passive: true }); sc.addEventListener("touchmove", tm, { passive: false });
+    sc.addEventListener("touchend", te, { passive: true }); sc.addEventListener("touchcancel", te, { passive: true }); sc.addEventListener("scroll", sk, { passive: true });
+    const rs = () => { if (st.p > 0.99) { measure(); apply(1); } };
+    window.addEventListener("resize", rs);
+    return () => { sc.removeEventListener("touchstart", ts); sc.removeEventListener("touchmove", tm); sc.removeEventListener("touchend", te); sc.removeEventListener("touchcancel", te); sc.removeEventListener("scroll", sk); window.removeEventListener("resize", rs); cancelAnimationFrame(st.raf); };
+  }, []);
+  useEffect(() => { if (!src && st.p > 0) { cancelAnimationFrame(st.raf); apply(0); cb.current.setExp(false); } }, [src]);
   return (
-    <div ref={ref} className="relative shrink-0" onClick={() => { if (!src) { onNoPhoto && onNoPhoto(); } else if (exp) { onOpenViewer && onOpenViewer(); } else { expand(); } }}
-      style={{
-        width: exp ? geo.w : sz, height: exp ? geo.h : sz, marginTop: exp ? -geo.top : 0, marginBottom: exp ? 0 : (mb || 0), cursor: "pointer", zIndex: exp ? 1 : undefined,
-        transition: "width " + dur + " " + ease + ", height " + dur + " " + ease + ", margin-top " + dur + " " + ease + ", margin-bottom " + dur + " " + ease,
-      }}>
-      <div className="absolute inset-0 flex items-center justify-center" style={{ opacity: exp ? 0 : 1, transition: "opacity .14s", pointerEvents: "none" }}>{children}</div>
+    <div ref={ref} className="relative shrink-0" onClick={() => { if (!src) { onNoPhoto && onNoPhoto(); } else if (st.p > 0.6) { onOpenViewer && onOpenViewer(); } else { expand(); } }}
+      style={{ width: sz, height: sz, marginBottom: mb || 0, cursor: "pointer" }}>
+      <div ref={kidsRef} className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: "none" }}>{children}</div>
       {src && (
-        <div className="absolute inset-0 overflow-hidden" style={{ borderRadius: exp ? 0 : sz / 2, opacity: exp ? 1 : 0, transition: "border-radius " + dur + " " + ease + ", opacity .16s" + (exp ? "" : " .12s") }}>
+        <div ref={imgRef} className="absolute inset-0 overflow-hidden" style={{ borderRadius: sz / 2, opacity: 0 }}>
           <img src={src} alt="" className="w-full h-full object-cover" draggable={false} />
-          <div className="absolute inset-x-0 bottom-0" style={{ height: "42%", background: "linear-gradient(transparent, rgba(0,0,0,.62))", opacity: exp ? 1 : 0, transition: "opacity " + dur }} />
+          <div ref={shadeRef} className="absolute inset-x-0 bottom-0" style={{ height: "42%", background: "linear-gradient(transparent, rgba(0,0,0,.62))", opacity: 0 }} />
         </div>
       )}
       {extra}
     </div>
   );
 }
-function heroNameStyle(exp) {
-  return exp
-    ? { position: "relative", zIndex: 3, marginTop: -62, alignSelf: "flex-start", paddingLeft: 16, justifyContent: "flex-start", textAlign: "left", textShadow: "0 1px 10px rgba(0,0,0,.85)", transition: "margin-top .3s cubic-bezier(.22,.8,.24,1)" }
-    : { marginTop: undefined, transition: "margin-top .3s cubic-bezier(.22,.8,.24,1)" };
+function heroNameStyle(exp, base) {   // the real motion comes from --hp / --hdx set by HeroAvatar on the parent
+  return { position: "relative", zIndex: 3, marginTop: "calc(" + (base || 0) + "px + var(--hp, 0) * " + (-62 - (base || 0)) + "px)", transform: "translateX(calc(var(--hp, 0) * var(--hdx, 0px)))", textShadow: "0 1px 10px rgba(0,0,0,calc(var(--hp, 0) * .85))", willChange: "transform" };
 }
 function saveImageToDevice(src, base) {
   try {
@@ -4202,7 +4258,7 @@ async function shareImage(src, notify) {
 function SettingsScreen({
   phoneLabel, profile, accent, onBack, onLogout, notify,
   onTriggerPhoto, onOpenEditProfile, onOpenNotifications, onOpenAppearance, onOpenAbout, onOpenPower, onOpenFont,
-  onOpenPrivacy, onOpenData, onOpenProfileDesign, onOpenPremium, onOpenDevices, onOpenPasscode, onOpenLanguage,
+  onOpenPrivacy, onOpenData, onOpenProfileDesign, onOpenPremium, onOpenDevices, onOpenSnow, onOpenPasscode, onOpenLanguage,
   onOpenChatFolders,
   badgesByChat, customBadges, onShowBadgeInfo,
   isAdmin, onOpenAdmin, starsBalance, onOpenStarsStats, receivedGifts, onOpenCraft, onOpenGifts,
@@ -4234,6 +4290,7 @@ function SettingsScreen({
     if (action === "profileDesign") return onOpenProfileDesign();
     if (action === "premium") return onOpenPremium();
     if (action === "devices") return onOpenDevices();
+    if (action === "snow") return onOpenSnow();
     if (action === "passcode") return onOpenPasscode();
     if (action === "language") return onOpenLanguage();
     if (action === "about") return onOpenAbout();
@@ -4264,7 +4321,7 @@ function SettingsScreen({
         <div className="relative isolate flex flex-col items-center pt-2 pb-6 px-4">
           {wornGift && <NftProfileBg gift={wornGift} />}
           <HeroAvatar src={profile.avatarImage} size={96} exp={heroExp} setExp={setHeroExp} onOpenViewer={() => setAvatarOpen(true)} onNoPhoto={onTriggerPhoto}
-            extra={<button onClick={(e) => { e.stopPropagation(); onTriggerPhoto(); }} aria-label="Сменить фото" className="absolute w-8 h-8 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-900" style={heroExp ? { right: 14, bottom: 14, zIndex: 4 } : { right: -4, bottom: -4, zIndex: 4 }}>
+            extra={<button onClick={(e) => { e.stopPropagation(); onTriggerPhoto(); }} aria-label="Сменить фото" className="absolute w-8 h-8 bg-slate-800 rounded-full flex items-center justify-center border-2 border-slate-900" style={{ right: "calc(-4px + var(--hp, 0) * 18px)", bottom: "calc(-4px + var(--hp, 0) * 18px)", zIndex: 4 }}>
               <IconCamera className="w-3.5 h-3.5 text-slate-300" />
             </button>}>
             <AvatarFrame frameId={profile.frameId} accent={accent} size={96}>
@@ -4287,7 +4344,7 @@ function SettingsScreen({
             ]} />
           )}
 
-          <p className="font-display text-lg font-semibold mt-3 max-w-full flex items-center justify-center gap-1.5 flex-wrap px-6" style={heroNameStyle(heroExp)}>
+          <p data-hero-name="1" className="font-display text-lg font-semibold max-w-full flex items-center justify-center gap-1.5 flex-wrap px-6" style={heroNameStyle(heroExp, 12)}>
             {profile.statusEmoji && <span className="text-lg">{profile.statusEmoji}</span>}
             <ContactBadges
               chatId="me"
@@ -4513,6 +4570,7 @@ function SettingsScreen({
   );
 }
 
+const NetCheck = { fn: null };   // set by the app: asks the server whether a @username is free (null = offline / unknown)
 const TAKEN_USERNAMES = ["telegram", "admin", "support", "novagram", "test", "root", "moderator", "help", "team"];
 
 function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, badgesByChat, customBadges, isAdmin, onManageBadges, onOpenProfileDesign, starsBalance, onBuyVerification, onChangeExtras, isOwner, fakeMarked }) {
@@ -4529,9 +4587,11 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
   const [bio, setBio] = useState(profile.bio);
   const [error, setError] = useState("");
   const checkTimer = useRef(null);
+  const lastUname = useRef(profile.username || "");
 
   function handleUsernameChange(raw) {
     const cleaned = raw.replace(/[^A-Za-z0-9_]/g, "");
+    lastUname.current = cleaned;
     setUsername(cleaned);
     setError("");
     if (checkTimer.current) clearTimeout(checkTimer.current);
@@ -4541,19 +4601,25 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
     if (cleaned.startsWith("_") || cleaned.endsWith("_")) { setUsernameStatus("edges"); return; }
 
     setUsernameStatus("checking");
-    checkTimer.current = setTimeout(() => {
-      const taken = TAKEN_USERNAMES.includes(cleaned.toLowerCase());
+    checkTimer.current = setTimeout(async () => {
+      const low = cleaned.toLowerCase();
+      const own = low === String(profile.username || "").toLowerCase();
+      let taken = !own && TAKEN_USERNAMES.includes(low);
+      if (!taken && !own && NetCheck.fn) { const free = await NetCheck.fn(cleaned); if (free === false) taken = true; }
+      if (lastUname.current !== cleaned) return;   // the user already typed something else
       setUsernameStatus(taken ? "taken" : "available");
     }, 400);
   }
 
-  function addExtra() {
+  async function addExtra() {
     const nm = xName.trim();
     const list = profile.extraUsernames || [];
     if (!isOwner && list.filter((x) => !x.granted).length >= 3) { setXErr("Лимит — 3 дополнительных юзернейма"); return; }
     if (nm.length < 3) { setXErr("Минимум 3 символа"); return; }
     if (nm.startsWith("_") || nm.endsWith("_")) { setXErr("Нельзя ставить _ в начале и в конце"); return; }
     if (nm.toLowerCase() === (username || "").toLowerCase() || list.some((x) => x.name.toLowerCase() === nm.toLowerCase())) { setXErr("Такой юзернейм у тебя уже есть"); return; }
+    if (TAKEN_USERNAMES.includes(nm.toLowerCase()) && !isOwner) { setXErr("Этот юзернейм занят"); return; }
+    if (NetCheck.fn) { setXErr("Проверяем…"); const free = await NetCheck.fn(nm); if (free === false) { setXErr("Этот юзернейм уже занят"); return; } }
     onChangeExtras([...list, { name: nm, createdAt: Date.now(), value: isAdmin ? (Number(xVal) || 0) : 0 }]);
     setXName(""); setXVal(""); setXErr("");
   }
@@ -5273,8 +5339,11 @@ function craftTotalChance(list) {
   return Math.min(95, list.reduce((a, e) => a + craftChanceOf(e.gift), 0));
 }
 function craftBuildResult(inputs, sold) {
-  return mintTrophyNft(rollTrophyModel(), giftSoldTotal(NFT_TROPHY, sold) + 1, { fromName: "Изготовление", origin: "craft" });
+  const cid = inputs && inputs[0] && inputs[0].gift && inputs[0].gift.id === "dog" ? "dog" : "trophy";
+  const base = cid === "dog" ? ((ECON.gifts.dog && ECON.gifts.dog.sold) || 0) : 0;   // crafted dogs continue after the numbers the shop already gave out
+  return mintNft(cid, rollNftModel(cid), base + giftSoldTotal(nftColl(cid).def, sold) + 1, { fromName: "Изготовление", origin: "craft" });
 }
+function nftModelShare(cid) { const ms = nftColl(cid).models; const tot = ms.reduce((a, m) => a + m.permille, 0) || 1; return ms.map((m) => ({ ...m, pct: Math.round(m.permille / tot * 1000) / 10 })); }
 function craftCountLabel(n) {
   const m10 = n % 10, m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return n + " подарок";
@@ -5320,14 +5389,16 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
 
   const filled = slots.filter(Boolean);
   const chance = filled.length ? craftTotalChance(filled) : 0;
-  const first = filled[0] ? NFT_TROPHY : null;
-  const nextNum = first ? giftSoldTotal(NFT_TROPHY, sold) + 1 : null;
+  const cid = filled[0] && filled[0].gift.id === "dog" ? "dog" : "trophy";   // craft works ONLY inside one collection (Кубок or Resistance Dog)
+  const coll = nftColl(cid);
+  const first = filled[0] ? coll.def : null;
+  const nextNum = first ? (cid === "dog" ? ((ECON.gifts.dog && ECON.gifts.dog.sold) || 0) : 0) + giftSoldTotal(coll.def, sold) + 1 : null;
   const soldOut = false;
   const busy = phase === "merge" || phase === "spin";
   const purple = demo || phase !== "idle";
   const usedIds = filled.map((e) => e.id);
-  const nftInv = (inventory || []).filter((e) => e.gift && e.gift.crafted && e.gift.id === "trophy");   // only NFTs can be crafted; ordinary gifts never show up here
-  const free = nftInv.filter((e) => !usedIds.includes(e.id));
+  const nftInv = (inventory || []).filter((e) => e.gift && e.gift.crafted && (e.gift.id === "trophy" || e.gift.id === "dog"));   // only Кубок and Resistance Dog can be crafted
+  const free = nftInv.filter((e) => !usedIds.includes(e.id) && (!filled.length || e.gift.id === filled[0].gift.id));
 
   function setSlot(i, entry) { setSlots((prev) => prev.map((s, k) => (k === i ? entry : s))); }
 
@@ -5494,10 +5565,10 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
                 {demo ? "В демо-режиме ваши подарки остаются у вас." : "В случае неудачи эти подарки пропадут."}
               </p>
               <div className="flex flex-wrap justify-center gap-3 mt-3 min-h-[44px]">
-                {(NFT_MODELS.length ? NFT_MODELS : [NFT_VARIANTS[0]]).map((m) => (
+                {nftModelShare(cid).map((m) => (
                   <div key={m.id} className="flex flex-col items-center">
-                    <span className="w-7 h-7 rounded-full flex items-center justify-center text-sm" style={{ background: "radial-gradient(circle at 40% 35%," + m.color + "," + m.color + "55)", boxShadow: "0 0 8px " + m.color + "66" }}>🏆</span>
-                    <span className="text-[10px] text-slate-300 mt-0.5">{m.permille ? m.permille / 10 : 100}%</span>
+                    <span className="w-7 h-7 rounded-full flex items-center justify-center text-sm" style={{ background: "radial-gradient(circle at 40% 35%," + m.color + "," + m.color + "55)", boxShadow: "0 0 8px " + m.color + "66" }}>{coll.def.icon}</span>
+                    <span className="text-[10px] text-slate-300 mt-0.5">{m.pct}%</span>
                   </div>
                 ))}
               </div>
@@ -5555,7 +5626,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               </div>
               {free.length === 0 ? (
                 <div className="text-center py-3">
-                  <p className="text-slate-400 text-xs mb-3">{nftInv.length === 0 ? "У вас пока нет NFT-подарков. Обычные подарки в изготовлении не участвуют — получите NFT-кубок (его выдаёт администрация) и улучшите его в разделе «Подарки»." : "Все ваши NFT уже в слотах."}</p>
+                  <p className="text-slate-400 text-xs mb-3">{nftInv.length === 0 ? "У вас пока нет NFT-подарков. Обычные подарки в изготовлении не участвуют — получите NFT «Кубок» или «Resistance Dog» и улучшите в разделе «Подарки»." : "Все ваши NFT уже в слотах."}</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-4 gap-2">
@@ -5581,17 +5652,17 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
               </div>
               {sheet === "models" ? (
                 <div className="flex flex-col gap-1.5">
-                  {(NFT_MODELS.length ? NFT_MODELS : [NFT_VARIANTS[0]]).map((m) => (
+                  {nftModelShare(cid).map((m) => (
                     <div key={m.id} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 text-sm">
-                      <span className="text-slate-100 flex items-center gap-2"><span>🏆</span><span style={{ color: m.color }}>{m.name}</span></span>
-                      <span className="text-slate-400 text-xs">{m.permille ? m.permille / 10 : 100}%</span>
+                      <span className="text-slate-100 flex items-center gap-2"><span>{coll.def.icon}</span><span style={{ color: m.color }}>{m.name}</span></span>
+                      <span className="text-slate-400 text-xs">{m.pct}%</span>
                     </div>
                   ))}
                 </div>
               ) : (
                 <div className="text-[13px] text-slate-300 leading-relaxed flex flex-col gap-2">
                   <p>Положите в слоты от 1 до 4 подарков. Каждый даёт свою долю шанса: чем реже и дороже подарок, тем она больше. Сумма показана в кольце на наковальне (максимум 95%).</p>
-                  <p>В изготовлении участвуют только NFT-подарки. Результат — новый NFT «Кубок» одной из моделей: Gold (17%), Silver (33%) или Bronze (50%), с фоном, узором и номером.</p>
+                  <p>Изготовлять можно только NFT «Кубок» и «Resistance Dog», и в одном изготовлении все подарки должны быть из одной коллекции. Результат — новый NFT этой же коллекции одной из моделей (список — в «Модели, которые можно получить»), с фоном, узором и номером.</p>
                   <p>При неудаче подарки из слотов пропадают. В демо-режиме ничего не списывается и не добавляется — можно спокойно пробовать.</p>
                 </div>
               )}
@@ -6105,6 +6176,177 @@ function deviceIconFor(type) {
   if (type === "web") return IconGlobe;
   if (type === "desktop") return IconMonitor;
   return IconSmartphone;
+}
+
+/* ---------- Snow: one canvas over the whole app (chats, settings, gift shop, modals...). Never catches a tap. ---------- */
+const SNOW_DEFAULT = { on: true, amount: 70, speed: 40, size: 50, opacity: 70, sharp: 45, wind: 35 };
+function loadSnow() { try { return { ...SNOW_DEFAULT, ...(JSON.parse(localStorage.getItem("novagram_snow") || "{}")) }; } catch (e) { return { ...SNOW_DEFAULT }; } }
+function SnowLayer({ cfg, powerSaving }) {
+  const ref = useRef(null);
+  const live = useRef(cfg);
+  live.current = { ...cfg, powerSaving: !!powerSaving };
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return;
+    const ctx = cv.getContext("2d");
+    let W = 0, H = 0, dpr = 1, raf = 0, last = 0, flakes = [], sprites = [], spriteKey = "";
+    function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = window.innerWidth; H = window.innerHeight; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + "px"; cv.style.height = H + "px"; }
+    function buildSprites(sharp) {   // soft round dots; "sharp" decides how hard the edge is (0 = very blurry, 100 = crisp)
+      sprites = [];
+      for (let i = 0; i < 8; i++) {
+        const r = 1.6 + i * 0.65, sz = Math.ceil(r * 2 * dpr) + 2, c = document.createElement("canvas"); c.width = c.height = sz;
+        const g = c.getContext("2d"), m = sz / 2, hard = Math.max(0.05, Math.min(0.97, sharp / 100));
+        const gr = g.createRadialGradient(m, m, 0, m, m, m - 1);
+        gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(hard * 0.9, "rgba(255,255,255," + (0.55 + 0.45 * hard) + ")"); gr.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = gr; g.beginPath(); g.arc(m, m, m - 1, 0, 6.2832); g.fill();
+        sprites.push({ c, r });
+      }
+    }
+    function mk(initial) { const z = 0.35 + Math.random() * 0.65; return { x: Math.random() * W, y: initial ? Math.random() * H : -20 - Math.random() * 60, z, ph: Math.random() * 6.28, fr: 0.25 + Math.random() * 0.5, sp: 0.75 + Math.random() * 0.5 }; }
+    function target() { const c = live.current; let n = Math.round(c.amount * (W * H) / (390 * 844)); n = Math.max(0, Math.min(400, n)); if (c.powerSaving) n = Math.round(n * 0.4); return c.on ? n : 0; }
+    function frame(t) {
+      raf = requestAnimationFrame(frame);
+      if (document.hidden) { last = t; return; }
+      const dt = Math.min(0.05, (t - (last || t)) / 1000); last = t;
+      const c = live.current, want = target();
+      const key = c.sharp + ":" + dpr; if (key !== spriteKey) { buildSprites(c.sharp); spriteKey = key; }
+      while (flakes.length < want) flakes.push(mk(true));
+      if (flakes.length > want) flakes.length = want;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.scale(dpr, dpr);
+      const base = 18 + c.speed * 0.9, sway = c.wind * 0.6, sizeK = 0.35 + c.size / 50 * 0.85, op = c.opacity / 100;
+      const ts = t / 1000;
+      for (let i = 0; i < flakes.length; i++) {
+        const f = flakes[i];
+        f.y += base * (0.4 + f.z * 0.8) * f.sp * dt;
+        f.x += Math.sin(ts * f.fr + f.ph) * sway * (0.3 + f.z) * dt * 0.8 + c.wind * 0.12 * dt * f.z;
+        if (f.y > H + 20) { Object.assign(f, mk(false)); f.x = Math.random() * W; }
+        if (f.x > W + 20) f.x = -20; else if (f.x < -20) f.x = W + 20;
+        const sp = sprites[Math.min(7, Math.floor(f.z * 8))]; if (!sp) continue;
+        const d = sp.r * 2 * sizeK * (0.55 + f.z * 0.5);
+        ctx.globalAlpha = Math.min(1, op * (0.35 + f.z * 0.65));
+        ctx.drawImage(sp.c, f.x - d / 2, f.y - d / 2, d, d);
+      }
+      ctx.globalAlpha = 1;
+    }
+    resize(); raf = requestAnimationFrame(frame);
+    window.addEventListener("resize", resize);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", resize); };
+  }, []);
+  return <canvas ref={ref} aria-hidden="true" style={{ position: "fixed", left: 0, top: 0, width: "100%", height: "100%", pointerEvents: "none", zIndex: 9990 }} />;
+}
+
+function SnowSlider({ label, hint, value, onChange, min, max, unit, accent }) {
+  return (
+    <div className="px-1 py-3">
+      <div className="flex items-center justify-between mb-1.5"><span className="text-sm text-slate-200">{label}</span><span className="text-xs text-slate-400">{value}{unit || ""}</span></div>
+      <input type="range" min={min || 0} max={max || 100} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full" style={{ accentColor: accent.c1 }} />
+      {hint && <p className="text-[11px] text-slate-600 mt-1">{hint}</p>}
+    </div>
+  );
+}
+function SnowScreen({ cfg, onChange, onBack, accent }) {
+  const set = (k, v) => onChange({ ...cfg, [k]: v });
+  return (
+    <div className="flex-1 flex flex-col min-h-0">
+      <div className="relative overflow-hidden border-b border-slate-800 shrink-0">
+        <HeaderGlow accent={accent} />
+        <div className="relative flex items-center gap-3 px-4 pt-5 pb-3">
+          <button onClick={onBack} className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-slate-800 transition-colors"><IconChevronLeft className="w-5 h-5 text-slate-300" /></button>
+          <h2 className="font-display text-lg font-semibold text-white">Снег</h2>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 pb-10 pt-3">
+        <div className="flex items-center justify-between px-1 py-3 border-b border-slate-800/70">
+          <span className="text-sm text-slate-200">Снегопад</span>
+          <Switch checked={!!cfg.on} onChange={() => set("on", !cfg.on)} accent={accent} />
+        </div>
+        <SnowSlider label="Интенсивность" hint="Сколько снежинок" value={cfg.amount} min={5} max={200} onChange={(v) => set("amount", v)} accent={accent} />
+        <SnowSlider label="Скорость" hint="Левее — медленнее" value={cfg.speed} onChange={(v) => set("speed", v)} unit="%" accent={accent} />
+        <SnowSlider label="Размер" value={cfg.size} onChange={(v) => set("size", v)} unit="%" accent={accent} />
+        <SnowSlider label="Видимость" hint="Прозрачность снежинок" value={cfg.opacity} min={5} onChange={(v) => set("opacity", v)} unit="%" accent={accent} />
+        <SnowSlider label="Резкость" hint="Левее — мягкие и размытые, правее — чёткие" value={cfg.sharp} onChange={(v) => set("sharp", v)} unit="%" accent={accent} />
+        <SnowSlider label="Ветер и покачивание" hint="Плавность дрейфа в стороны" value={cfg.wind} onChange={(v) => set("wind", v)} unit="%" accent={accent} />
+        <button onClick={() => onChange({ ...SNOW_DEFAULT })} className="mt-4 w-full py-3 rounded-xl text-sm font-semibold text-slate-200 border border-slate-700 hover:bg-slate-800">Сбросить настройки</button>
+        <p className="text-[11px] text-slate-600 mt-3 px-1">Снег идёт поверх всего приложения и не реагирует на нажатия. В режиме энергосбережения снежинок становится меньше.</p>
+      </div>
+    </div>
+  );
+}
+function IconSnow({ className }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 2v20M4.2 6.5l15.6 11M19.8 6.5L4.2 17.5M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5" /></svg>
+  );
+}
+
+/* ---------- Real devices: link a new device with a one-time code, see and log out devices (server sessions) ---------- */
+function deviceNameGuess() {
+  const ua = (navigator.userAgent || "");
+  const os = /Android/i.test(ua) ? "Android" : /iPhone|iPad|iOS/i.test(ua) ? "iOS" : /Windows/i.test(ua) ? "Windows" : /Mac OS/i.test(ua) ? "macOS" : /Linux/i.test(ua) ? "Linux" : "Устройство";
+  const br = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Браузер";
+  return br + " · " + os;
+}
+function LinkedDevicesScreen({ serverUrl, token, accent, onBack, onLoggedOut }) {
+  const [list, setList] = useState(null);
+  const [code, setCode] = useState(null);
+  const [left, setLeft] = useState(0);
+  const [err, setErr] = useState("");
+  async function load() { try { const r = await netApi(serverUrl, "/api/devices", { token }); if (r && r.devices) setList(r.devices); else if (r && r.error) setErr(r.error); } catch (e) { setErr("Нет связи с сервером"); } }
+  useEffect(() => { load(); }, []);
+  useEffect(() => { if (!code) return; const id = setInterval(() => setLeft(Math.max(0, Math.round((code.exp - Date.now()) / 1000))), 500); return () => clearInterval(id); }, [code]);
+  useEffect(() => { if (code && left <= 0 && Date.now() > code.exp) setCode(null); }, [left]);
+  async function mkCode() {
+    setErr("");
+    try { const r = await netApi(serverUrl, "/api/link/create", { token }); if (r.error) { setErr(r.error); return; } setCode({ v: r.code, exp: Date.now() + r.expiresIn * 1000 }); setLeft(r.expiresIn); } catch (e) { setErr("Нет связи с сервером"); }
+  }
+  async function revoke(d) {
+    if (!window.confirm(d.current ? "Выйти на этом устройстве?" : "Отключить «" + d.name + "»?")) return;
+    try { const r = await netApi(serverUrl, "/api/devices/revoke", { token, id: d.id }); if (r.error) { setErr(r.error); return; } if (d.current) { onLoggedOut(); return; } setList(r.devices); } catch (e) { setErr("Нет связи с сервером"); }
+  }
+  async function revokeOthers() { if (!window.confirm("Отключить все остальные устройства?")) return; try { const r = await netApi(serverUrl, "/api/devices/revoke", { token, id: "others" }); if (r.devices) setList(r.devices); else if (r.error) setErr(r.error); } catch (e) { setErr("Нет связи с сервером"); } }
+  const fmt = (ts) => new Date(ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className="flex-1 flex flex-col min-h-0">
+      <div className="relative overflow-hidden border-b border-slate-800 shrink-0">
+        <HeaderGlow accent={accent} />
+        <div className="relative flex items-center gap-3 px-4 pt-5 pb-3">
+          <button onClick={onBack} className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-slate-800 transition-colors"><IconChevronLeft className="w-5 h-5 text-slate-300" /></button>
+          <h2 className="font-display text-lg font-semibold text-white">Устройства</h2>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 pb-10 pt-4">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4 mb-5">
+          <p className="text-sm font-semibold text-white mb-1">Подключить новое устройство</p>
+          <p className="text-xs text-slate-400 mb-3">Нажми кнопку, потом на другом устройстве (или в другом браузере) войди по своему номеру и введи этот код. Код одноразовый и действует 5 минут. Никому его не говори.</p>
+          {code ? (
+            <div className="text-center">
+              <p className="text-3xl font-bold tracking-[0.25em] text-white select-all">{code.v.slice(0, 4)} {code.v.slice(4)}</p>
+              <p className="text-xs text-slate-500 mt-1">Действует ещё {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</p>
+            </div>
+          ) : (
+            <button onClick={mkCode} className="w-full py-3 rounded-xl text-sm font-semibold text-white" style={{ background: accentGradient(accent, 90) }}>Получить код</button>
+          )}
+          {err && <p className="text-xs text-rose-400 mt-2">{err}</p>}
+        </div>
+        <div className="flex items-center justify-between mb-2 px-1">
+          <p className="text-[11px] uppercase tracking-wide text-slate-600">Подключённые устройства</p>
+          {list && list.length > 1 && <button onClick={revokeOthers} className="text-xs font-medium text-rose-400">Отключить остальные</button>}
+        </div>
+        {!list ? <p className="text-xs text-slate-600 px-1">Загружаем…</p> : (
+          <div className="flex flex-col gap-2">
+            {list.map((d) => (
+              <div key={d.id} className="flex items-center gap-3 p-3.5 rounded-2xl border border-slate-800 bg-slate-900/40">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={d.current ? { background: accentGradient(accent, 135) } : undefined}><IconSmartphone className="w-5 h-5 text-white" /></div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{d.name}{d.current ? " · это устройство" : ""}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Вход: {fmt(d.added)} · был: {fmt(d.last)}</p>
+                </div>
+                <button onClick={() => revoke(d)} className="text-xs font-medium text-rose-400 shrink-0">{d.current ? "Выйти" : "Отключить"}</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function DevicesScreen({ sessions, onTerminate, onTerminateAll, onBack, accent }) {
@@ -6798,7 +7040,7 @@ function ContactProfileScreen({
             </React.Fragment>
           ) : (
             <React.Fragment>
-              <p className="text-white text-lg font-semibold flex items-center justify-center flex-wrap gap-0.5 px-4" style={heroNameStyle(heroExp)}>
+              <p data-hero-name="1" className="text-white text-lg font-semibold flex items-center justify-center flex-wrap gap-0.5 px-4" style={heroNameStyle(heroExp)}>
                 <ContactBadges chatId={chat.id} name={chat.name} badgesByChat={badgesByChat} customBadges={customBadges} accent={accent} size="lg" onShowInfo={onShowBadgeInfo} worn={chat.worn} />
               </p>
               {chat.remoteId && (chat.rating == null || chat.rating >= 0) && (
@@ -8265,7 +8507,73 @@ function SideToggle({ value, onChange }) {
   );
 }
 
-function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift, people, isOwner, netEnabled, onBanUser, ownerKeySaved, onSaveOwnerKey, onReloadPeople, netUsers, onUserAction, onDeleteUser, onGrantRemote, onTakeGift }) {
+/* ---------- Admin: economy of gifts (prices / supply / upgrade cost live on the SERVER, everybody gets them) ---------- */
+function EconPanel({ accent, enabled, onLoad, onSet }) {
+  const [econ, setEcon] = useState(null);
+  const [ver, setVer] = useState(0);
+  const [draft, setDraft] = useState({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!enabled || !onLoad) return; let dead = false; onLoad().then((d) => { if (!dead && d && d.gifts) setEcon(d); }); return () => { dead = true; }; }, [enabled]);
+  if (!enabled) return <p className="text-xs text-slate-500 mb-5">Цены и тираж подарков настраиваются при подключении к серверу.</p>;
+  if (!econ) return <p className="text-xs text-slate-500 mb-5">Загружаем экономику…</p>;
+  const defs = [...GIFTS, NFT_DOG];
+  const d = (id, k) => (draft[id] && draft[id][k] !== undefined ? draft[id][k] : null);
+  const setD = (id, k, v) => setDraft((p) => ({ ...p, [id]: { ...(p[id] || {}), [k]: v.replace(/\D/g, "").slice(0, 8) } }));
+  async function save(id, extra) {
+    const body = { id, ...(extra || {}) };
+    if (d(id, "price") !== null && d(id, "price") !== "") body.price = Number(d(id, "price"));
+    if (d(id, "supply") !== null && d(id, "supply") !== "") body.supply = Number(d(id, "supply"));
+    if (Object.keys(body).length === 1) { showToast("Нечего сохранять"); return; }
+    setBusy(true); const r = await onSet(body); setBusy(false);
+    if (r && r.gifts) { setEcon(r); setDraft((p) => ({ ...p, [id]: {} })); setVer((v) => v + 1); }
+  }
+  async function saveUp(id) {
+    const v = d("up_" + id, "cost"); if (v === null || v === "") { showToast("Введи цену"); return; }
+    setBusy(true); const r = await onSet({ upgradeFor: id, cost: Number(v) }); setBusy(false);
+    if (r && r.gifts) { setEcon(r); setDraft((p) => ({ ...p, ["up_" + id]: {} })); setVer((x) => x + 1); }
+  }
+  const inp = "w-full bg-slate-800 border border-slate-700 text-white rounded-lg px-2.5 py-2 text-sm outline-none";
+  return (
+    <div className="mb-6" key={ver}>
+      <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Подарки: цена и тираж</p>
+      <p className="text-[11px] text-slate-500 mb-3">Тираж 0 = без лимита. Если задать тираж, у подарка в магазине появится синяя полоска остатка, а когда он кончится — «Продано». Выдача подарков из админки тираж не тратит.</p>
+      <div className="space-y-2">
+        {defs.map((g) => {
+          const i = econ.gifts[g.id] || { price: g.price, supply: 0, sold: 0, left: 0 };
+          return (
+            <div key={g.id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-xl">{g.icon}</span>
+                <span className="text-sm text-white font-medium flex-1 truncate">{g.name}</span>
+                <span className="text-[11px] text-slate-400">{i.supply > 0 ? "продано " + i.sold + " из " + i.supply : "продано " + i.sold + " · без лимита"}</span>
+              </div>
+              <div className="flex gap-2 items-end">
+                <label className="flex-1"><span className="text-[10px] text-slate-500">Цена ⭐ (сейчас {i.price})</span>
+                  <input inputMode="numeric" defaultValue={String(i.price)} onChange={(e) => setD(g.id, "price", e.target.value)} className={inp} /></label>
+                <label className="flex-1"><span className="text-[10px] text-slate-500">Тираж (сейчас {i.supply || "∞"})</span>
+                  <input inputMode="numeric" defaultValue={String(i.supply)} onChange={(e) => setD(g.id, "supply", e.target.value)} className={inp} /></label>
+                <button disabled={busy} onClick={() => save(g.id)} className="px-3 py-2 rounded-lg text-xs font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>Сохранить</button>
+              </div>
+              {i.sold > 0 && <button disabled={busy} onClick={() => { if (window.confirm("Обнулить счётчик проданных для «" + g.name + "»?")) save(g.id, { resetSold: true }); }} className="mt-2 text-[11px] text-rose-300">Сбросить счётчик проданных</button>}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-slate-500 uppercase tracking-wide mt-5 mb-2">Улучшение NFT (⭐)</p>
+      <div className="space-y-2">
+        {[["trophy", "🏆 Кубок", 25], ["dog", "🐶 Resistance Dog", DOG_UPGRADE_COST]].map(([id, label, def]) => (
+          <div key={id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3 flex items-end gap-2">
+            <label className="flex-1"><span className="text-[10px] text-slate-500">{label} (сейчас {Number.isFinite(econ.upgrade[id]) ? econ.upgrade[id] : def})</span>
+              <input inputMode="numeric" defaultValue={String(Number.isFinite(econ.upgrade[id]) ? econ.upgrade[id] : def)} onChange={(e) => setD("up_" + id, "cost", e.target.value)} className={inp} /></label>
+            <button disabled={busy} onClick={() => saveUp(id)} className="px-3 py-2 rounded-lg text-xs font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>Сохранить</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AdminPanelScreen({ onEconLoad, onEconSet, badgesByChat, onSaveBadges, onBack, accent, customBadges, onAddCustomBadge, onDeleteCustomBadge, chats, onToggleChatBlocked, onToggleChatDeleted, starsBalance, onGrantStars, onGrantGift, people, isOwner, netEnabled, onBanUser, ownerKeySaved, onSaveOwnerKey, onReloadPeople, netUsers, onUserAction, onDeleteUser, onGrantRemote, onTakeGift }) {
   const [userQ, setUserQ] = useState("");
   const [userSheet, setUserSheet] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -8720,6 +9028,7 @@ function AdminPanelScreen({ badgesByChat, onSaveBadges, onBack, accent, customBa
 
         {tab === "economy" && (
           <React.Fragment>
+            {isOwner && <EconPanel accent={accent} enabled={netEnabled} onLoad={onEconLoad} onSet={onEconSet} />}
             <PersonPickerBar person={selectedPerson} onOpen={() => { if (onReloadPeople) onReloadPeople(); setPickerOpen(true); }} accent={accent} count={(people || []).length} />
             {!remoteMode && (
             <div className="border border-amber-900/40 rounded-2xl p-4 mb-5" style={{ background: "linear-gradient(90deg,#78350F33,#0f172a)" }}>
@@ -8909,7 +9218,10 @@ function getStoredServerUrl() {
 function getDeviceId() {
   try {
     let d = localStorage.getItem("novagram_device");
-    if (!d) { d = "d" + Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2); localStorage.setItem("novagram_device", d); }
+    if (!d) {
+      let rnd = ""; try { const a = new Uint8Array(16); crypto.getRandomValues(a); rnd = Array.from(a, (x) => x.toString(16).padStart(2, "0")).join(""); } catch (e) { rnd = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+      d = "d" + rnd + Date.now().toString(36); localStorage.setItem("novagram_device", d);
+    }
     return d;
   } catch (e) { return "v" + Math.random().toString(36).slice(2, 14); }
 }
@@ -8990,6 +9302,10 @@ function App() {
   const [activeChatId, setActiveChatId] = useState(null);
   const [accentIdx, setAccentIdx] = useState(saved.accentIdx !== undefined ? saved.accentIdx : 0);
   const [powerSaving, setPowerSaving] = useState(!!saved.powerSaving);
+  const [snow, setSnow] = useState(loadSnow);
+  useEffect(() => { try { localStorage.setItem("novagram_snow", JSON.stringify(snow)); } catch (e) {} }, [snow]);
+  const [needCode, setNeedCode] = useState(false);
+  const [linkCode, setLinkCode] = useState("");
   const [fontId, setFontId] = useState(saved.fontId || "space");
 
   const [chats, setChats] = useState(saved.chats || START_CHATS);
@@ -9327,8 +9643,10 @@ function App() {
   async function handleLoginContinue() {
     if (!serverUrl) { claimDailyBonusIfDue(); setScreen("chats"); return; }
     try {
-      const r = await netApi(serverUrl, "/api/login", { number: countryCode + phone, name: profile.name, username: profile.username, deviceId: getDeviceId() });
+      const r = await netApi(serverUrl, "/api/login", { number: countryCode + phone, name: profile.name, username: profile.username, deviceId: getDeviceId(), deviceName: deviceNameGuess(), linkCode: needCode ? linkCode : "" });
+      if (r.needCode) setNeedCode(true);
       if (r.error) { showToast(r.error); return; }
+      setNeedCode(false); setLinkCode("");
       setNetSession({ token: r.token, id: r.me.id, isOwner: !!r.isOwner });
       applyMe(r.me);
       setProfile((pr) => ({ ...pr, username: pr.username && pr.username.toLowerCase() === r.me.username ? pr.username : (r.me.username || pr.username), avatarImage: pr.avatarImage || r.me.avatar || null }));
@@ -9490,6 +9808,11 @@ function App() {
       netApi(serverUrl, "/api/profile", payload).then((r) => {
         if (r && r.error === "bad token") { showToast("Сессия устарела (сменился ключ сервера) — войди заново"); setNetSession(null); setPhone(""); setScreen("login"); return; }
         if (r && r.error) showToast(r.error);
+        if (r && r.rejected && r.rejected.length) {   // somebody else already owns that name (any letter case, main or extra): take it back
+          const bad = r.rejected.map((x) => String(x).toLowerCase());
+          setProfile((pr) => ({ ...pr, username: bad.includes(String(pr.username || "").toLowerCase()) ? ((r.me && r.me.username) || "") : pr.username, extraUsernames: (pr.extraUsernames || []).filter((x) => !bad.includes(String(x.name).toLowerCase())) }));
+          showToast("Юзернейм @" + r.rejected[0] + " уже занят — изменение отменено");
+        }
         if (r && r.isOwner !== undefined) setNetSession((ns) => (ns && !!ns.isOwner !== !!r.isOwner ? { ...ns, isOwner: !!r.isOwner } : ns));
       }).catch(() => {});
     }, 900);
@@ -9846,6 +10169,7 @@ function App() {
     setUpgradeShow(res);
   }
   GiftActions.upgrade = handleUpgradeGift;
+  NetCheck.fn = (serverUrl && netSession) ? async (name) => { try { const x = await fetch(serverUrl + "/api/username?token=" + encodeURIComponent(netSession.token) + "&name=" + encodeURIComponent(name)).then((y) => y.json()); return x && typeof x.free === "boolean" ? x.free : null; } catch (e) { return null; } } : null;
 
   function removeMyGift(entryId) {
     setReceivedGifts((prev) => ({ ...prev, me: (prev.me || []).filter((e) => e.id !== entryId) }));
@@ -9959,45 +10283,61 @@ function App() {
     showToast("🎁 Стартовый набор получен");
   }
 
-  async function handleDogInfo() {
+  async function handleEconInfo() {
     if (!serverUrl || !netSession) return null;
-    try { return await fetch(serverUrl + "/api/dog?token=" + encodeURIComponent(netSession.token)).then((x) => x.json()); } catch (e) { return null; }
+    try { const e = await fetch(serverUrl + "/api/econ?token=" + encodeURIComponent(netSession.token)).then((x) => x.json()); if (e && e.gifts) { applyEcon(e); return e; } return null; } catch (e) { return null; }
   }
-  // Resistance Dog (Original): the number comes from the server's single shared counter, so the 1000-copy supply is real for everybody.
-  async function handleBuyDog(opts) {
+  const handleDogInfo = handleEconInfo;
+  const [, setEconTick] = useState(0);
+  useEffect(() => { if (serverUrl && netSession) handleEconInfo().then((e) => { if (e) setEconTick((t) => t + 1); }); }, [serverUrl, netSession && netSession.token]);
+  async function handleEconSet(body) {
+    if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return null; }
+    try {
+      const r = await netApi(serverUrl, "/api/econ/set", { token: netSession.token, ...body });
+      if (!r || r.error) { showToast((r && r.error) || "Ошибка"); return null; }
+      applyEcon(r); showToast("Сохранено для всех"); return r;
+    } catch (e) { showToast("Нет связи с сервером"); return null; }
+  }
+  // Limited gifts (Resistance Dog, or any gift the owner gave a supply): the number comes from the server's single shared counter, the price is the server's price.
+  async function handleBuyLimited(gift, opts) {
     const cid = (opts && opts.chatId) || activeChatId;
     if (!cid) return;
-    if (!serverUrl || !netSession) { showToast("Для покупки Resistance Dog нужно подключение к серверу"); return; }
-    if (starsBalance < DOG_PRICE) { showToast("Недостаточно ⭐ Stars — нужно " + DOG_PRICE + ", у вас " + starsBalance); return; }
+    if (!serverUrl || !netSession) { showToast("Для покупки этого подарка нужно подключение к серверу"); return; }
+    const fresh = await handleEconInfo();   // always the live price: whatever the admin set a second ago
+    const price = (fresh && fresh.gifts[gift.id] && fresh.gifts[gift.id].price) || effPrice(gift);
+    if (starsBalance < price) { showToast("Недостаточно ⭐ Stars — нужно " + price + ", у вас " + starsBalance); return; }
     const targetChat = chats.find((c) => c.id === cid);
     let r;
-    try { r = await netApi(serverUrl, "/api/dog/buy", { token: netSession.token, to: (targetChat && targetChat.remoteId) || "", comment: opts && opts.comment, anonymous: !!(opts && opts.anonymous) }); }
+    try { r = await netApi(serverUrl, "/api/dog/buy", { token: netSession.token, id: gift.id, name: gift.name, icon: gift.icon, bg: gift.bg || "", to: (targetChat && targetChat.remoteId) || "", comment: opts && opts.comment, anonymous: !!(opts && opts.anonymous) }); }
     catch (e) { showToast("Нет связи с сервером"); return; }
     if (!r || r.error || !r.gift) { showToast((r && r.error) || "Не удалось купить"); return; }
     const inst = normalizeGift({ ...r.gift, fromName: "Вы" });
+    const paid = r.price || price;
     const newMsg = { id: Date.now(), mine: true, type: "gift", gift: inst, time: nowLabel(), status: targetChat && targetChat.remoteId ? (r.delivered ? "delivered" : "sent") : undefined };
     setMessages((prev) => ({ ...prev, [cid]: [...(prev[cid] || []), newMsg] }));
     addReceivedGift(targetChat && targetChat.saved ? "me" : cid, inst);
-    logStars("Подарок «Resistance Dog» — " + chatNameFor(cid), -DOG_PRICE);
-    showToast("Resistance Dog #" + inst.num + " отправлен!");
+    logStars("Подарок «" + gift.name + "» — " + chatNameFor(cid), -paid);
+    showToast(gift.name + " #" + inst.num + " отправлен!");
     try { if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) setCelebrate(Date.now()); } catch (e) { setCelebrate(Date.now()); }
     if (screen !== "chat" || activeChatId !== cid) { setActiveChatId(cid); setScreen("chat"); }
   }
 
   async function handleSendGift(gift, opts) {
-    if (gift && gift.id === "dog") return handleBuyDog(opts);
+    const eg = gift && ECON.gifts[gift.id];
+    if (gift && (gift.id === "dog" || (eg && eg.supply > 0))) return handleBuyLimited(gift, opts);
     const cid = (opts && opts.chatId) || activeChatId;
     if (!cid) return;
+    const price = effPrice(gift);
     const total = giftSoldTotal(gift, giftSold);
     if (gift.supply && total >= gift.supply) {
       showToast("Этот подарок распродан");
       return;
     }
-    if (starsBalance < gift.price) {
-      showToast("Недостаточно ⭐ Stars — нужно " + gift.price + ", у вас " + starsBalance);
+    if (starsBalance < price) {
+      showToast("Недостаточно ⭐ Stars — нужно " + price + ", у вас " + starsBalance);
       return;
     }
-    const inst = mintGiftInstance(gift, total + 1, { comment: opts && opts.comment, anonymous: opts && opts.anonymous, fromName: "Вы" });
+    const inst = mintGiftInstance({ ...gift, price }, total + 1, { comment: opts && opts.comment, anonymous: opts && opts.anonymous, fromName: "Вы" });
     const targetChat = chats.find((c) => c.id === cid);
     let delivered = false;
     if (targetChat && targetChat.remoteId) {
@@ -10012,7 +10352,7 @@ function App() {
     const newMsg = { id: Date.now(), mine: true, type: "gift", gift: inst, time: nowLabel(), status: targetChat && targetChat.remoteId ? (delivered ? "delivered" : "sent") : undefined };
     setMessages((prev) => ({ ...prev, [cid]: [...(prev[cid] || []), newMsg] }));
     addReceivedGift(targetChat && targetChat.saved ? "me" : cid, inst);
-    logStars("Подарок «" + gift.name + "» — " + chatNameFor(cid), -gift.price);
+    logStars("Подарок «" + gift.name + "» — " + chatNameFor(cid), -price);
     showToast(`Подарок "${gift.name}"${gift.supply ? " #" + inst.num : ""} отправлен!`);
     try { if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) setCelebrate(Date.now()); } catch (e) { setCelebrate(Date.now()); }
     if (screen !== "chat" || activeChatId !== cid) { setActiveChatId(cid); setScreen("chat"); }   // jump straight into the chat with the gift
@@ -10215,6 +10555,7 @@ function App() {
           countryCode={countryCode} setCountryCode={setCountryCode}
           phone={phone} setPhone={setPhone}
           onContinue={handleLoginContinue} accent={accent} serverUrl={serverUrl} onChangeServer={handleChangeServer}
+          needCode={needCode} linkCode={linkCode} setLinkCode={setLinkCode}
           appIconId={appIconId}
           profile={profile}
         />
@@ -10371,6 +10712,7 @@ function App() {
           onOpenProfileDesign={() => setScreen("profileDesign")}
           onOpenPremium={() => setScreen("premium")}
           onOpenDevices={() => setScreen("devices")}
+          onOpenSnow={() => setScreen("snow")}
           onOpenPasscode={() => setScreen("passcode")}
           onOpenLanguage={() => setScreen("language")}
           onOpenAbout={() => setScreen("about")}
@@ -10445,7 +10787,12 @@ function App() {
         <NovaPremiumScreen accent={accent} onBack={() => setScreen("settings")} notify={showToast} />
       )}
 
-      {screen === "devices" && (
+      {screen === "snow" && <SnowScreen cfg={snow} onChange={setSnow} onBack={() => setScreen("settings")} accent={accent} />}
+      {screen === "devices" && serverUrl && netSession && (
+        <LinkedDevicesScreen serverUrl={serverUrl} token={netSession.token} accent={accent} onBack={() => setScreen("settings")}
+          onLoggedOut={() => { setNetSession(null); setPhone(""); setScreen("login"); showToast("Вы вышли на этом устройстве"); }} />
+      )}
+      {screen === "devices" && !(serverUrl && netSession) && (
         <DevicesScreen
           sessions={sessions}
           onTerminate={(id) => { setSessions((prev) => prev.filter((s) => s.id !== id)); showToast("Сессия завершена"); }}
@@ -10539,6 +10886,8 @@ function App() {
       )}
       {screen === "admin" && isAdmin && (
         <AdminPanelScreen
+          onEconLoad={handleEconInfo}
+          onEconSet={handleEconSet}
           badgesByChat={badgesByChat}
           onSaveBadges={(chatKey, data) => {
             setBadgesByChat({ ...badgesByChat, [chatKey]: data });
@@ -10629,6 +10978,7 @@ function App() {
           onStarterPack={handleStarterPack}
         />
       )}
+      <SnowLayer cfg={snow} powerSaving={powerSaving} />
     </LanguageContext.Provider>
   );
 }

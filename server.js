@@ -164,17 +164,23 @@ function cleanGift(raw) {
     backdrop: g.backdrop ? { name: str(g.backdrop.name, 30), c1: str(g.backdrop.c1, 9), c2: str(g.backdrop.c2, 9) } : null,
     model: str(g.model, 20), pattern: g.pattern ? { name: str(g.pattern.name, 30), emoji: str(g.pattern.emoji, 8) } : null,
     modelPerm: n(g.modelPerm, 0, 100), backdropPerm: n(g.backdropPerm, 0, 3), patternPerm: n(g.patternPerm, 0, 3),
-    variant: str(g.variant, 24).replace(/[^a-z0-9_]/g, ""), origin: str(g.origin, 12), comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
+    acq: n(g.acq, 0, 4e12), variant: str(g.variant, 24).replace(/[^a-z0-9_]/g, ""), origin: str(g.origin, 12), comment: str(g.comment, 100), fromName: str(g.fromName, 40), date: str(g.date, 20),
   };
 }
 const NFT_VARIANTS = ["original", "gold", "silver", "bronze"];
-const validNft = (g) => !!g && !!g.crafted && ((g.id === "trophy" && NFT_VARIANTS.includes(g.variant)) || ((g.id === "dog" || g.id === "bowl") && /^[a-z0-9_]{1,24}$/.test(g.variant)));
+const NFT_COLL_IDS = ["dog", "bowl", "horse", "lamp"];   // NFT collections with a shop Original and models (anims/<id>_<variant>)
+const NFT_META = { dog: { name: "Resistance Dog", icon: "🐶" }, bowl: { name: "Creamy Bowl", icon: "🍨" }, horse: { name: "Hoarse Horse", icon: "🐴" }, lamp: { name: "Mirage Lamp", icon: "🪔" } };
+const validNft = (g) => !!g && !!g.crafted && ((g.id === "trophy" && NFT_VARIANTS.includes(g.variant)) || (NFT_COLL_IDS.includes(g.id) && /^[a-z0-9_]{1,24}$/.test(g.variant)));
 // Resistance Dog: limited collection, ONE shared counter for everybody (so the supply really runs out).
 // Economy: defaults here, owner overrides live in db.econ (price / supply / upgrade cost per gift) - the ONLY source of prices for everybody.
-const BASE_PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, rocket: 50, angel: 50, dog: 4000, bowl: 3000 };
-const BASE_SUPPLY = { dog: 1000, bowl: 1000 };
-const NFT_SHOP_IDS = ["dog", "bowl"];   // NFT collections whose Original is sold in the shop (server-counted)          // everything else is unlimited by default
-const BASE_UPGRADE = { trophy: 25, dog: 50, bowl: 50 };
+const BASE_PRICES = { heart: 15, teddy: 15, box: 25, rose: 25, bouquet: 50, wine: 50, rocket: 50, angel: 50, dog: 4000, bowl: 300, horse: 500, lamp: 500 };
+const BASE_SUPPLY = { dog: 1000, bowl: 1000, horse: 1000, lamp: 1000 };
+const NFT_SHOP_IDS = NFT_COLL_IDS;   // NFT collections whose Original is sold in the shop (server-counted)          // everything else is unlimited by default
+const BASE_UPGRADE = { trophy: 25, dog: 50, bowl: 500, horse: 100, lamp: 100 };
+// Upgrade price that falls with time (Creamy Bowl): starts at BASE_UPGRADE, drops by `decay` stars every minute since the purchase, never below `min`. 400 / (72*60) = even fall in 72 hours.
+const BASE_UPGRADE_MIN = { bowl: 100 };
+const BASE_UPGRADE_DECAY = { bowl: 400 / (72 * 60) };
+const BASE_CRAFT = { trophy: false, dog: true, bowl: true, horse: false, lamp: false };   // which NFT collections can be crafted
 function econState() { db.econ = db.econ && typeof db.econ === "object" ? db.econ : {}; db.econ.gifts = db.econ.gifts || {}; db.econ.upgrade = db.econ.upgrade || {}; db.econ.sold = db.econ.sold || {}; db.econ.last = db.econ.last || {}; return db.econ; }
 function dogState() { db.dog = db.dog && typeof db.dog === "object" ? db.dog : { sold: 0, last: null }; return db.dog; }
 const priceOf = (id) => { const o = econState().gifts[id]; return o && Number.isFinite(o.price) ? o.price : BASE_PRICES[id]; };
@@ -184,11 +190,15 @@ const lastOf = (id) => id === "dog" ? dogState().last : (econState().last[id] ||
 function bumpSold(id, price) { if (id === "dog") { const d = dogState(); d.sold += 1; d.last = { ts: Date.now(), price, cur: "stars" }; } else { const e = econState(); e.sold[id] = (e.sold[id] || 0) + 1; e.last[id] = { ts: Date.now(), price, cur: "stars" }; } }
 const soldOut = (id) => { const sp = supplyOf(id); return sp > 0 && soldOf(id) >= sp; };
 const upgradeOf = (id) => { const o = econState().upgrade[id]; return Number.isFinite(o) ? o : BASE_UPGRADE[id]; };
+const upgradeMinOf = (id) => { const o = econState().upgradeMin && econState().upgradeMin[id]; const v = Number.isFinite(o) ? o : (BASE_UPGRADE_MIN[id] !== undefined ? BASE_UPGRADE_MIN[id] : upgradeOf(id)); return Math.min(v, upgradeOf(id)); };
+const upgradeDecayOf = (id) => { const o = econState().upgradeDecay && econState().upgradeDecay[id]; return Number.isFinite(o) ? o : (BASE_UPGRADE_DECAY[id] || 0); };
+const craftOf = (id) => { const o = econState().craft && econState().craft[id]; return typeof o === "boolean" ? o : !!BASE_CRAFT[id]; };
 function econInfo() {
   const gifts = {};
   for (const id of Object.keys(BASE_PRICES)) { const sp = supplyOf(id), sold = soldOf(id); gifts[id] = { price: priceOf(id), supply: sp, sold, left: sp > 0 ? Math.max(0, sp - sold) : 0, last: lastOf(id) }; }
-  const upgrade = {}; for (const id of Object.keys(BASE_UPGRADE)) upgrade[id] = upgradeOf(id);
-  return { gifts, upgrade };
+  const upgrade = {}, upgradeMin = {}, upgradeDecay = {}, craft = {};
+  for (const id of Object.keys(BASE_UPGRADE)) { upgrade[id] = upgradeOf(id); upgradeMin[id] = upgradeMinOf(id); upgradeDecay[id] = upgradeDecayOf(id); craft[id] = craftOf(id); }
+  return { gifts, upgrade, upgradeMin, upgradeDecay, craft };
 }
 function dogInfo() { const g = econInfo().gifts.dog; return { supply: g.supply, sold: g.sold, left: g.left, price: g.price, last: g.last }; }
 // Public showcase kept on the server too (so a gift shows in the profile right away, even if the receiver is offline).
@@ -588,7 +598,7 @@ const server = http.createServer(async (req, res) => {
       db.market.splice(i, 1);
       const seller = db.users[l.seller];
       showAdd(me, Object.assign({}, l.gift, { fromName: l.sellerName }));
-      if (l.gift.id === "dog") dogState().last = { ts: Date.now(), price: l.price, cur: l.cur }; else if (l.gift.id === "bowl") econState().last.bowl = { ts: Date.now(), price: l.price, cur: l.cur };
+      if (l.gift.id === "dog") dogState().last = { ts: Date.now(), price: l.price, cur: l.cur }; else if (NFT_COLL_IDS.includes(l.gift.id)) econState().last[l.gift.id] = { ts: Date.now(), price: l.price, cur: l.cur };
       const net = l.cur === "stars" ? Math.floor(l.price * 0.95) : cutAmt(l.price * 0.95);
       queueGrant(me.id, seller || me, { kind: "gift", gift: Object.assign({}, l.gift, { fromName: l.sellerName }), fromName: l.sellerName, note: "Вы купили NFT «" + l.gift.name + " #" + l.gift.num + "»" });
       if (seller) queueGrant(seller.id, me, { kind: l.cur, amount: net, label: "Продажа NFT на маркете", note: "Ваш NFT «" + l.gift.name + " #" + l.gift.num + "» купили: +" + net + (l.cur === "stars" ? " ⭐" : " GRAM") });
@@ -641,7 +651,7 @@ const server = http.createServer(async (req, res) => {
       bumpSold(gid, dogPrice);
       const anonymous = !!b.anonymous;
       const isDog = NFT_SHOP_IDS.includes(gid);   // "dog" / "bowl": NFT originals
-      const g = cleanGift(JSON.stringify({ id: gid, name: gid === "dog" ? "Resistance Dog" : gid === "bowl" ? "Creamy Bowl" : String(b.name || gid), icon: gid === "dog" ? "🐶" : gid === "bowl" ? "🍨" : String(b.icon || "🎁"), price: dogPrice, bg: isDog ? "" : String(b.bg || ""), num: soldOf(gid), uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: isDog, anonymous, variant: isDog ? "original" : "",
+      const g = cleanGift(JSON.stringify({ id: gid, name: NFT_META[gid] ? NFT_META[gid].name : String(b.name || gid), icon: NFT_META[gid] ? NFT_META[gid].icon : String(b.icon || "🎁"), price: dogPrice, bg: isDog ? "" : String(b.bg || ""), num: soldOf(gid), uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: isDog, anonymous, acq: Date.now(), variant: isDog ? "original" : "",
         comment: String(b.comment || "").slice(0, 100), fromName: me.name, date: new Date().toLocaleDateString("ru-RU") }));
       let delivered = false, mid = null;
       if (target) {
@@ -698,8 +708,15 @@ const server = http.createServer(async (req, res) => {
       const e = econState(); const id = String(b.id || "");
       if (b.upgradeFor !== undefined) {
         const uid = String(b.upgradeFor); if (!(uid in BASE_UPGRADE)) return send(res, 400, { error: "Неизвестная коллекция" });
-        const c = Math.round(Number(b.cost)); if (!(c >= 0 && c <= 1e7)) return send(res, 400, { error: "Неверная цена" });
-        e.upgrade[uid] = c; save(); return send(res, 200, { ok: true, ...econInfo() });
+        e.upgradeMin = e.upgradeMin || {}; e.upgradeDecay = e.upgradeDecay || {};
+        if (b.cost !== undefined) { const c = Math.round(Number(b.cost)); if (!(c >= 0 && c <= 1e7)) return send(res, 400, { error: "Неверная цена" }); e.upgrade[uid] = c; }
+        if (b.min !== undefined) { const c = Math.round(Number(b.min)); if (!(c >= 0 && c <= 1e7)) return send(res, 400, { error: "Неверная минимальная цена" }); e.upgradeMin[uid] = c; }
+        if (b.decay !== undefined) { const c = Number(b.decay); if (!(c >= 0 && c <= 1e6)) return send(res, 400, { error: "Неверное снижение в минуту" }); e.upgradeDecay[uid] = Math.round(c * 1e6) / 1e6; }
+        save(); return send(res, 200, { ok: true, ...econInfo() });
+      }
+      if (b.craftFor !== undefined) {
+        const uid = String(b.craftFor); if (!(uid in BASE_CRAFT)) return send(res, 400, { error: "Неизвестная коллекция" });
+        e.craft = e.craft || {}; e.craft[uid] = !!b.on; save(); return send(res, 200, { ok: true, ...econInfo() });
       }
       if (!(id in BASE_PRICES)) return send(res, 400, { error: "Неизвестный подарок" });
       const o = e.gifts[id] = e.gifts[id] || {};

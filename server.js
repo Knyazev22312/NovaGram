@@ -189,17 +189,89 @@ const soldOf = (id) => id === "dog" ? dogState().sold : (econState().sold[id] ||
 const lastOf = (id) => id === "dog" ? dogState().last : (econState().last[id] || null);
 function bumpSold(id, price) { if (id === "dog") { const d = dogState(); d.sold += 1; d.last = { ts: Date.now(), price, cur: "stars" }; } else { const e = econState(); e.sold[id] = (e.sold[id] || 0) + 1; e.last[id] = { ts: Date.now(), price, cur: "stars" }; } }
 const soldOut = (id) => { const sp = supplyOf(id); return sp > 0 && soldOf(id) >= sp; };
-const upgradeOf = (id) => { const o = econState().upgrade[id]; return Number.isFinite(o) ? o : BASE_UPGRADE[id]; };
-const upgradeMinOf = (id) => { const o = econState().upgradeMin && econState().upgradeMin[id]; const v = Number.isFinite(o) ? o : (BASE_UPGRADE_MIN[id] !== undefined ? BASE_UPGRADE_MIN[id] : upgradeOf(id)); return Math.min(v, upgradeOf(id)); };
-const upgradeDecayOf = (id) => { const o = econState().upgradeDecay && econState().upgradeDecay[id]; return Number.isFinite(o) ? o : (BASE_UPGRADE_DECAY[id] || 0); };
+const upgradeOf = (id) => upFirstOf(id);   // kept for old callers: the FIRST (highest) price
+const upgradeMinOf = (id) => upLastOf(id);
+const upgradeDecayOf = () => 0;
+const upFirstOf = (id) => { const o = econState().upFirst && econState().upFirst[id]; return Number.isFinite(o) ? o : UP_FIRST; };
+const upLastOf = (id) => { const o = econState().upLast && econState().upLast[id]; return Math.min(upFirstOf(id), Number.isFinite(o) ? o : UP_LAST); };
+const upHoursOf = (id) => { const o = econState().upHours && econState().upHours[id]; return Number.isFinite(o) ? o : UP_HOURS; };
+// Upgrade price by the hour: starts at `first`, ends at `last` after `hours`. The curve falls fast at first (first step ~ -28%), then slower and slower;
+// in the last sixth of the time it goes in a straight line from last*8 down to last. Table index = whole hours since the gift was bought.
+const UP_FIRST = 1000000, UP_LAST = 50, UP_HOURS = 48;
+function upSchedule(first, last, hours) {
+  first = Math.max(1, Math.round(first)); last = Math.max(1, Math.min(first, Math.round(last))); const T = Math.max(1, Math.min(720, Math.round(hours)));
+  const tab = [first];
+  if (last >= first) { for (let k = 1; k <= T; k++) tab.push(first); return tab; }
+  if (T === 1) return [first, last];
+  const hA = Math.max(1, Math.min(T - 1, Math.round(T * 5 / 6)));
+  let pm = last * 8; if (pm >= first * 0.5) pm = Math.sqrt(first * last);
+  const avg = (Math.log(pm) - Math.log(first)) / hA, L72 = Math.log(0.72);
+  let lr0, lr1;
+  if (avg <= L72) { lr0 = lr1 = avg; } else { lr0 = L72; lr1 = 2 * avg - lr0; if (lr1 > -0.002) { lr1 = -0.002; lr0 = 2 * avg - lr1; } }
+  let ln = Math.log(first);
+  for (let k = 1; k <= hA; k++) { ln += hA === 1 ? lr0 : lr0 + (lr1 - lr0) * (k - 1) / (hA - 1); tab.push(Math.max(last, Math.round(Math.exp(ln)))); }
+  const pA = tab[hA];
+  for (let k = hA + 1; k <= T; k++) tab.push(Math.max(last, Math.round(pA + (last - pA) * (k - hA) / (T - hA))));
+  tab[T] = last;
+  for (let k = 1; k <= T; k++) if (tab[k] > tab[k - 1]) tab[k] = tab[k - 1];
+  return tab;
+}
+const upTable = (id) => upSchedule(upFirstOf(id), upLastOf(id), upHoursOf(id));
+function upCostNow(id, acq, now) { const tab = upTable(id); if (!acq) return tab[tab.length - 1]; const h = Math.floor(((now || Date.now()) - acq) / 3600000); return tab[Math.max(0, Math.min(tab.length - 1, h))]; }
 const craftOf = (id) => { const o = econState().craft && econState().craft[id]; return typeof o === "boolean" ? o : !!BASE_CRAFT[id]; };
 function econInfo() {
   const gifts = {};
   for (const id of Object.keys(BASE_PRICES)) { const sp = supplyOf(id), sold = soldOf(id); gifts[id] = { price: priceOf(id), supply: sp, sold, left: sp > 0 ? Math.max(0, sp - sold) : 0, last: lastOf(id) }; }
-  const upgrade = {}, upgradeMin = {}, upgradeDecay = {}, craft = {};
-  for (const id of Object.keys(BASE_UPGRADE)) { upgrade[id] = upgradeOf(id); upgradeMin[id] = upgradeMinOf(id); upgradeDecay[id] = upgradeDecayOf(id); craft[id] = craftOf(id); }
-  return { gifts, upgrade, upgradeMin, upgradeDecay, craft };
+  const upgrade = {}, upgradeMin = {}, upgradeDecay = {}, upgradeHours = {}, upgradeTable = {}, craft = {};
+  for (const id of Object.keys(BASE_UPGRADE)) { upgrade[id] = upFirstOf(id); upgradeMin[id] = upLastOf(id); upgradeDecay[id] = 0; upgradeHours[id] = upHoursOf(id); upgradeTable[id] = upTable(id); craft[id] = craftOf(id); }
+  return { gifts, upgrade, upgradeMin, upgradeDecay, upgradeHours, upgradeTable, craft, now: Date.now() };
 }
+// ---- GENERATED from nova.html (model tables used for server-side upgrade / craft) ----
+const NFT_DATA = {"trophy":{"name":"Кубок","icon":"🏆","models":[["gold","Gold",170,""],["silver","Silver",330,""],["bronze","Bronze",500,""]],"craft":null},"dog":{"name":"Resistance Dog","icon":"🐶","models":[["imposter","Imposter",1,"legendary"],["mastermind","Mastermind",2,"legendary"],["chosen_one","Chosen One",2,"legendary"],["encrypted","Encrypted",3,"legendary"],["salvador","Salvador",3,"legendary"],["loki","Loki",3,"legendary"],["cosa_nostra","Cosa Nostra",3,"legendary"],["chinese_dragon","Chinese Dragon",3,"legendary"],["ken_dog","Ken Dog",4,"legendary"],["adamant","Adamant",4,"legendary"],["kamina","Kamina",4,"legendary"],["acab","ACAB",5,"legendary"],["vpn","VPN",5,"legendary"],["rambo","Rambo",5,"legendary"],["airbender","Airbender",5,"legendary"],["dominant","Dominant",5,"legendary"],["silverhand","Silverhand",5,"legendary"],["che_guevara","Che Guevara",6,"epic"],["zorro","Zorro",7,"epic"],["kratos","Kratos",7,"epic"],["squid_guard","Squid Guard",8,"epic"],["plush_pepe","Plush Pepe",8,"epic"],["anonymous","Anonymous",8,"epic"],["fighter","Fighter",8,"epic"],["eight_mile","Eight Mile",8,"epic"],["future_savior","Future Savior",8,"epic"],["take_flight","Take Flight",8,"epic"],["asterix","Asterix",8,"epic"],["the_watcher","The Watcher",8,"epic"],["genius","Genius",8,"epic"],["blackbird","Blackbird",8,"epic"],["aviator","Aviator",8,"epic"],["guerrilla","Guerrilla",8,"epic"],["peacekeeper","Peacekeeper",9,"epic"],["turtle_ninja","Turtle Ninja",10,"epic"],["renegade","Renegade",10,"epic"],["nishikigoi","Nishikigoi",10,"epic"],["frankenstein","Frankenstein",10,"epic"],["shiny_armor","Shiny Armor",10,"epic"],["road_devil","Road Devil",10,"epic"],["lightpaw","Lightpaw",10,"epic"],["hologram","Hologram",10,"epic"],["plague_doctor","Plague Doctor",10,"epic"],["dogfather","Dogfather",10,"epic"],["dark_raven","Dark Raven",10,"epic"],["arrakis","Arrakis",10,"epic"],["valhalla","Valhalla",10,"epic"],["titan_slayer","Titan Slayer",10,"epic"],["stencil","Stencil",10,"epic"],["creeper","Creeper",10,"epic"],["cocoon","Cocoon",10,"epic"],["spartacus","Spartacus",10,"epic"],["rorschach","Rorschach",10,"epic"],["assassin","Assassin",10,"epic"],["supernova","Supernova",12,"rare"],["prometheus","Prometheus",12,"rare"],["pharaoh","Pharaoh",12,"rare"],["tiger","Tiger",12,"rare"],["proxy_server","Proxy Server",12,"rare"],["cyber_pilot","Cyber Pilot",12,"rare"],["legionnaire","Legionnaire",12,"rare"],["sheikh","Sheikh",12,"rare"],["rawhide","Rawhide",12,"rare"],["samurai_onna","Samurai Onna",12,"rare"],["cyberpunk","Cyberpunk",12,"rare"],["reforged","Reforged",12,"rare"],["hacker","Hacker",13,"rare"],["mad_dog","Mad Dog",14,"rare"],["dracula","Dracula",14,"rare"],["prophet","Prophet",15,"rare"],["vandal","Vandal",15,"rare"],["breaker","Breaker",15,"rare"],["to_the_moon","To The Moon",15,"rare"],["digital_rain","Digital Rain",15,"rare"],["crypto_spirit","Crypto Spirit",15,"rare"],["streamer","Streamer",15,"rare"],["solid_oak","Solid Oak",15,"rare"],["squire","Squire",15,"rare"],["french_rebel","French Rebel",15,"rare"],["desert_camo","Desert Camo",15,"rare"],["bruce_lee","Bruce Lee",15,"rare"],["caesar","Caesar",15,"rare"],["netrunner","Netrunner",15,"rare"],["gopnik","Gopnik",15,"rare"],["uncontrolled","Uncontrolled",15,"rare"],["privateer","Privateer",15,"rare"],["shinobi","Shinobi",15,"rare"],["ghost_rider","Ghost Rider",15,"rare"],["dropout","Dropout",15,"rare"],["agent_d","Agent D",15,"rare"]],"craft":[["yin_yang","Yin Yang",5.59,"legendary"],["designer_dog","Designer Dog",5.59,"legendary"],["satoshi","Satoshi",5.59,"legendary"],["guard_dog","Guard Dog",5.59,"legendary"],["aura","Aura",5.59,"legendary"],["ice_walker","Ice Walker",5.59,"legendary"],["electric_purple","Electric Purple",16.76,"epic"],["chrome","Chrome",16.76,"epic"],["grim_reaper","Grim Reaper",16.76,"epic"],["short_circuit","Short Circuit",16.76,"epic"],["graffiti","Graffiti",16.76,"epic"],["anubis","Anubis",16.76,"epic"],["black_diamond","Black Diamond",16.76,"epic"],["velour","Velour",44.69,"rare"],["justice","Justice",44.69,"rare"],["inferno","Inferno",44.69,"rare"],["amethyst","Amethyst",44.69,"rare"],["angelic","Angelic",44.69,"rare"],["monument","Monument",44.69,"rare"],["the_king","The King",44.69,"rare"],["volcano","Volcano",44.69,"rare"],["rebel","Rebel",44.69,"rare"],["ruby","Ruby",44.69,"rare"],["shadow_step","Shadow Step",44.69,"rare"],["pink_cloud","Pink Cloud",44.69,"rare"],["outline","Outline",44.69,"rare"],["violent_pink","Violent Pink",44.69,"rare"],["emerald","Emerald",44.69,"rare"],["titanium","Titanium",44.69,"rare"],["crystal","Crystal",44.69,"rare"],["resisted","Resisted",89.39,"common"]]},"bowl":{"name":"Creamy Bowl","icon":"🍨","models":[["silver_spoon","Silver Spoon",2,"legendary"],["corsair","Corsair",2,"legendary"],["champagne","Champagne",2,"legendary"],["champion","Champion",2,"legendary"],["cold_luxury","Cold Luxury",5,"legendary"],["roman_marble","Roman Marble",5,"legendary"],["bloody_treat","Bloody Treat",10,"epic"],["psychedelic","Psychedelic",10,"epic"],["huge_luck","Huge Luck",10,"epic"],["imperial_favor","Imperial Favor",10,"epic"],["sticker_scoop","Sticker Scoop",10,"epic"],["hellfire","Hellfire",10,"epic"],["kitsune","Kitsune",10,"epic"],["twilight_tree","Twilight Tree",10,"epic"],["martian_milk","Martian Milk",12,"rare"],["khohloma","Khohloma",15,"rare"],["spring_sakura","Spring Sakura",15,"rare"],["vampire_bite","Vampire Bite",15,"rare"],["isotopes","Isotopes",15,"rare"],["maple_bliss","Maple Bliss",15,"rare"],["elvish_delight","Elvish Delight",15,"rare"],["comedian","Comedian",15,"rare"],["lucky_paws","Lucky Paws",20,"rare"],["surf_sundae","Surf Sundae",20,"rare"],["ogre_parfait","Ogre Parfait",20,"rare"],["ski_pass","Ski Pass",20,"rare"],["phantom_stone","Phantom Stone",20,"rare"],["kings_favor","King's Favor",20,"rare"],["sacred_oak","Sacred Oak",20,"rare"],["royal_sundae","Royal Sundae",20,"rare"],["gorgon_gift","Gorgon Gift",20,"rare"],["poseidon_boon","Poseidon Boon",20,"rare"],["dionysus_feast","Dionysus Feast",20,"rare"],["all_in","All In",25,"common"],["mango_treasure","Mango Treasure",30,"common"],["nightfall","Nightfall",30,"common"],["great_pyramid","Great Pyramid",30,"common"],["la_ofrenda","La Ofrenda",30,"common"],["titan_treat","Titan Treat",30,"common"],["heavenly","Heavenly",30,"common"],["fugu_bite","Fugu Bite",30,"common"],["snow_cone","Snow Cone",30,"common"],["sweet_bloom","Sweet Bloom",30,"common"],["coney_island","Coney Island",35,"common"],["unicorn","Unicorn",35,"common"],["opal_shell","Opal Shell",35,"common"],["arcane_magic","Arcane Magic",35,"common"],["saint_patrick","Saint Patrick",40,"common"],["arabian_night","Arabian Night",45,"common"],["honey_hive","Honey Hive",45,"common"]],"craft":[["m01","Token Treasure",6.48,"epic"],["m02","Black Caviar",2.16,"legendary"],["m03","Sweet Elegance",2.16,"legendary"],["m04","Lost Souls",2.16,"legendary"],["m05","Candy Dish",2.16,"legendary"],["m06","Soot Sprites",2.16,"legendary"],["m07","Christmas Eve",6.48,"epic"],["m08","Fresh Oysters",6.48,"epic"],["m09","Mayan Relic",6.48,"epic"],["m10","Amber",34.56,"common"],["m11","Dragon Soul",6.48,"epic"],["m12","Ruby Delight",6.48,"epic"],["m13","Golden Onyx",17.28,"rare"],["m14","Royal Peacock",2.16,"legendary"],["m15","White Wolf",6.48,"epic"],["m16","Black Swan",6.48,"epic"],["m17","Raspberry Luxe",6.48,"epic"],["m18","Lava Lamp",6.48,"epic"],["m19","Jurassic Ice",34.56,"common"],["m20","Forest Spirits",6.48,"epic"],["m21","Jade Oracle",17.28,"rare"],["m22","Clockwork",17.28,"rare"],["m23","High Voltage",17.28,"rare"],["m24","Funeral Feast",17.28,"rare"],["m25","Jelly Hearts",34.56,"common"],["m26","Necromancy",17.28,"rare"],["m27","Sacred Regalia",34.56,"common"],["m28","Wormhole",34.56,"common"],["m29","Space",34.56,"common"],["m30","Serpent Nest",34.56,"common"],["m31","Xeno Eggs",34.56,"common"],["m32","Dominatrix",17.28,"rare"],["m33","Firebird",34.56,"common"],["m34","Haute Couture",17.28,"rare"],["m35","Peach Melba",34.56,"common"],["m36","Stained Glass",17.28,"rare"],["m37","Combat Zone",34.56,"common"],["m38","Galactic Core",34.56,"common"],["m39","Infinity Ice",34.56,"common"],["m40","Cyber Phantom",17.28,"rare"],["m41","Event Horizon",34.56,"common"],["m42","Faberge",17.28,"rare"],["m43","Prehistoric",17.28,"rare"],["m44","Dragon Wealth",17.28,"rare"],["m45","Void",34.56,"common"],["m46","Raven Clutch",34.56,"common"],["m47","Lava Scoops",34.56,"common"],["m48","King Koi",34.56,"common"],["m49","Precious Gzhel",34.56,"common"],["m50","Crystal Skull",34.56,"common"]]},"horse":{"name":"Hoarse Horse","icon":"🐴","models":[["h01","Horse 01",14.71,"common"],["h02","Horse 02",14.71,"common"],["h03","Horse 03",14.71,"common"],["h04","Horse 04",14.71,"common"],["h05","Horse 05",14.71,"common"],["h06","Horse 06",14.71,"common"],["h07","Horse 07",14.71,"common"],["h08","Horse 08",14.71,"common"],["h09","Horse 09",14.71,"common"],["h10","Horse 10",14.71,"common"],["h11","Horse 11",14.71,"common"],["h12","Horse 12",14.71,"common"],["h13","Horse 13",14.71,"common"],["h14","Horse 14",14.71,"common"],["h15","Horse 15",14.71,"common"],["h16","Horse 16",14.71,"common"],["h17","Horse 17",14.71,"common"],["h18","Horse 18",14.71,"common"],["h19","Horse 19",14.71,"common"],["h20","Horse 20",14.71,"common"],["h21","Horse 21",14.71,"common"],["h22","Horse 22",14.71,"common"],["h23","Horse 23",14.71,"common"],["h24","Horse 24",14.71,"common"],["h25","Horse 25",14.71,"common"],["h26","Horse 26",14.71,"common"],["h27","Horse 27",14.71,"common"],["h28","Horse 28",14.71,"common"],["h29","Horse 29",14.71,"common"],["h30","Horse 30",14.71,"common"],["h31","Horse 31",14.71,"common"],["h32","Horse 32",14.71,"common"],["h33","Horse 33",14.71,"common"],["h34","Horse 34",14.71,"common"],["h35","Horse 35",14.71,"common"],["h36","Horse 36",14.71,"common"],["h37","Horse 37",14.71,"common"],["h38","Horse 38",14.71,"common"],["h39","Horse 39",14.71,"common"],["h40","Horse 40",14.71,"common"],["h41","Horse 41",14.71,"common"],["h42","Horse 42",14.71,"common"],["h43","Horse 43",14.71,"common"],["h44","Horse 44",14.71,"common"],["h45","Horse 45",14.71,"common"],["h46","Horse 46",14.71,"common"],["h47","Horse 47",14.71,"common"],["h48","Horse 48",14.71,"common"],["h49","Horse 49",14.71,"common"],["h50","Horse 50",14.71,"common"],["h51","Horse 51",14.71,"common"],["h52","Horse 52",14.71,"common"],["h53","Horse 53",14.71,"common"],["h54","Horse 54",14.71,"common"],["h55","Horse 55",14.71,"common"],["h56","Horse 56",14.71,"common"],["h57","Horse 57",14.71,"common"],["h58","Horse 58",14.71,"common"],["h59","Horse 59",14.71,"common"],["h60","Horse 60",14.71,"common"],["h61","Horse 61",14.71,"common"],["h62","Horse 62",14.71,"common"],["h63","Horse 63",14.71,"common"],["h64","Horse 64",14.71,"common"],["h65","Horse 65",14.71,"common"],["h66","Horse 66",14.71,"common"],["h67","Horse 67",14.71,"common"],["h68","Horse 68",14.71,"common"]],"craft":null},"lamp":{"name":"Mirage Lamp","icon":"🪔","models":[["l01","Lamp 01",19.23,"common"],["l02","Lamp 02",19.23,"common"],["l03","Lamp 03",19.23,"common"],["l04","Lamp 04",19.23,"common"],["l05","Lamp 05",19.23,"common"],["l06","Lamp 06",19.23,"common"],["l07","Lamp 07",19.23,"common"],["l08","Lamp 08",19.23,"common"],["l09","Lamp 09",19.23,"common"],["l10","Lamp 10",19.23,"common"],["l11","Lamp 11",19.23,"common"],["l12","Lamp 12",19.23,"common"],["l13","Lamp 13",19.23,"common"],["l14","Lamp 14",19.23,"common"],["l15","Lamp 15",19.23,"common"],["l16","Lamp 16",19.23,"common"],["l17","Lamp 17",19.23,"common"],["l18","Lamp 18",19.23,"common"],["l19","Lamp 19",19.23,"common"],["l20","Lamp 20",19.23,"common"],["l21","Lamp 21",19.23,"common"],["l22","Lamp 22",19.23,"common"],["l23","Lamp 23",19.23,"common"],["l24","Lamp 24",19.23,"common"],["l25","Lamp 25",19.23,"common"],["l26","Lamp 26",19.23,"common"],["l27","Lamp 27",19.23,"common"],["l28","Lamp 28",19.23,"common"],["l29","Lamp 29",19.23,"common"],["l30","Lamp 30",19.23,"common"],["l31","Lamp 31",19.23,"common"],["l32","Lamp 32",19.23,"common"],["l33","Lamp 33",19.23,"common"],["l34","Lamp 34",19.23,"common"],["l35","Lamp 35",19.23,"common"],["l36","Lamp 36",19.23,"common"],["l37","Lamp 37",19.23,"common"],["l38","Lamp 38",19.23,"common"],["l39","Lamp 39",19.23,"common"],["l40","Lamp 40",19.23,"common"],["l41","Lamp 41",19.23,"common"],["l42","Lamp 42",19.23,"common"],["l43","Lamp 43",19.23,"common"],["l44","Lamp 44",19.23,"common"],["l45","Lamp 45",19.23,"common"],["l46","Lamp 46",19.23,"common"],["l47","Lamp 47",19.23,"common"],["l48","Lamp 48",19.23,"common"],["l49","Lamp 49",19.23,"common"],["l50","Lamp 50",19.23,"common"],["l51","Lamp 51",19.23,"common"],["l52","Lamp 52",19.23,"common"]],"craft":null}};
+const GIFT_BACKDROPS = [{"name":"Ocean Blue","c1":"#38bdf8","c2":"#1e3a8a"},{"name":"Cherry Red","c1":"#fb7185","c2":"#7f1d1d"},{"name":"Emerald","c1":"#34d399","c2":"#064e3b"},{"name":"Amber","c1":"#fbbf24","c2":"#78350f"},{"name":"Violet Night","c1":"#a78bfa","c2":"#2e1065"},{"name":"Rose Gold","c1":"#fda4af","c2":"#9f1239"},{"name":"Onyx","c1":"#64748b","c2":"#020617"},{"name":"Mint","c1":"#6ee7b7","c2":"#0f766e"},{"name":"Sunset","c1":"#fb923c","c2":"#7e22ce"},{"name":"Aquamarine","c1":"#2dd4bf","c2":"#115e59"}];
+const GIFT_PATTERNS = [{"emoji":"✨","name":"Sparkle"},{"emoji":"⭐","name":"Star"},{"emoji":"💫","name":"Dizzy"},{"emoji":"❄️","name":"Frost"},{"emoji":"🌸","name":"Blossom"},{"emoji":"🍀","name":"Clover"},{"emoji":"🌙","name":"Crescent"}];
+const GIFT_PERMS = [3,3,3,2.5,2.5,2,2,1.5,1.5,1,1,0.8,0.5,0.3,0.2,0.1];
+// ---- end generated ----
+
+// ---------------- server-side wallet (⭐ stars and GRAM live ONLY here) and item registry ----------------
+const WALLET_DEFAULT = { stars: 350, gram: 5 };
+function walletEpoch() { if (!db.walletEpoch) { db.walletEpoch = Date.now(); save(); } return db.walletEpoch; }
+function walletOf(u) {   // accounts created after this version start with the defaults; older accounts hand over their old local balance ONCE (init)
+  if (!u.wallet || typeof u.wallet !== "object") u.wallet = (u.created || 0) > walletEpoch() ? { stars: WALLET_DEFAULT.stars, gram: WALLET_DEFAULT.gram, init: true } : { stars: 0, gram: 0, init: false };
+  return u.wallet;
+}
+const r2 = (v) => Math.round(v * 100) / 100;
+const walView = (u) => { const w = walletOf(u); return { stars: w.stars, gram: w.gram, init: !!w.init }; };
+function payStars(u, amount) { const w = walletOf(u); if (!w.init || !(amount >= 0) || w.stars < amount) return false; w.stars = Math.floor(w.stars - amount); return true; }
+function payGram(u, amount) { const w = walletOf(u); if (!w.init || !(amount >= 0) || w.gram < amount - 1e-9) return false; w.gram = Math.max(0, r2(w.gram - amount)); return true; }
+function giveStars(u, amount) { const w = walletOf(u); w.stars = Math.max(0, Math.floor(w.stars + amount)); }
+function giveGram(u, amount) { const w = walletOf(u); w.gram = Math.max(0, r2(w.gram + amount)); }
+const mintUid = () => "s" + Date.now().toString(36) + crypto.randomBytes(5).toString("hex");
+db.items = db.items && typeof db.items === "object" ? db.items : {};
+// registry: uid -> { o: owner number | "market", g: the gift exactly as the SERVER made it }. Only registered gifts can be upgraded / crafted / exchanged / sold / passed on.
+function regItem(owner, g) { if (!g || !g.uid) return; db.items[g.uid] = { o: owner, g }; }
+const itemOf = (uid, owner) => { const it = db.items[String(uid || "")]; return it && it.o === owner ? it : null; };
+function pickW(list, wi) { const tot = list.reduce((a, m) => a + m[wi], 0); let r = Math.random() * tot; for (const m of list) { if ((r -= m[wi]) < 0) return m; } return list[list.length - 1]; }
+const pick1 = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const rarFromChance = (p) => (p <= 0.5 ? "legendary" : p <= 1 ? "epic" : p <= 2 ? "rare" : "common");
+function modelOf(cid, variant) { const d = NFT_DATA[cid]; if (!d) return null; const l = d.models.concat(d.craft || []); return l.find((m) => m[0] === variant) || null; }
+function mintModel(cid, g, crafted) {   // g = the gift being upgraded/crafted; returns a new, fully rolled NFT (keeps uid, number, date)
+  const d = NFT_DATA[cid]; const pool = crafted && d.craft ? d.craft : d.models;
+  const m = pickW(pool, 2);
+  const out = Object.assign({}, g, { crafted: true, variant: m[0], model: m[1], modelPerm: Math.round(m[2] * 10) / 100 });
+  const bd = pick1(GIFT_BACKDROPS), pt = pick1(GIFT_PATTERNS);
+  out.backdrop = { name: bd.name, c1: bd.c1, c2: bd.c2 }; out.backdropPerm = pick1(GIFT_PERMS);
+  out.pattern = { name: pt.name, emoji: pt.emoji }; out.patternPerm = pick1(GIFT_PERMS);
+  return out;
+}
+function giftRarityOf(g) {   // same rules as the app: used for craft odds
+  if (g.variant === "original") return "common";
+  if (NFT_COLL_IDS.includes(g.id)) { const m = modelOf(g.id, g.variant); return m ? (m[3] || rarFromChance(m[2] / 10)) : rarFromChance(g.modelPerm || 99); }
+  if (g.id === "trophy") return g.variant === "gold" ? "legendary" : g.variant === "silver" ? "epic" : "common";
+  return "common";
+}
+const CRAFT_BASE = { common: 12, rare: 12, epic: 20, legendary: 30 };
+function craftChanceFor(g) { return CRAFT_BASE[giftRarityOf(g)] + Math.min(8, Math.floor((g.price || 0) / 60)); }
 function dogInfo() { const g = econInfo().gifts.dog; return { supply: g.supply, sold: g.sold, left: g.left, price: g.price, last: g.last }; }
 // Public showcase kept on the server too (so a gift shows in the profile right away, even if the receiver is offline).
 function showAdd(u, g) { if (!u || !g) return; u.gifts = Array.isArray(u.gifts) ? u.gifts : []; u.gifts.push(g); if (u.gifts.length > 60) u.gifts.shift(); }
@@ -346,7 +418,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method !== "POST") return send(res, 404, { error: "not found" });
-    const b = await body(req, url.pathname === "/api/sync/push" ? 1500000 : 120000);
+    const b = await body(req, url.pathname === "/api/sync/push" ? 1500000 : url.pathname === "/api/wallet" ? 400000 : 120000);
 
     if ((url.pathname === "/api/login" || url.pathname.startsWith("/api/issue") || url.pathname === "/api/revoke" || url.pathname === "/api/custom" || url.pathname === "/api/owner" || url.pathname === "/api/unclaim" || url.pathname === "/api/list") && blocked(ip)) return send(res, 429, { error: "Слишком много неудачных попыток, подожди 15 минут" });
 
@@ -446,13 +518,13 @@ const server = http.createServer(async (req, res) => {
       const nextAt = (dayIdx + 1) * DAY + 12 * 3600000 - 3 * 3600000;
       const d = me.daily = me.daily || { last: null, streak: 0 };
       let amount = 0, claimed = false;
-      if (b.claim && d.last !== dayIdx) {
+      if (b.claim && d.last !== dayIdx && walletOf(me).init) {   // (an old account first hands over its balance, see /api/wallet)
         d.streak = d.last === dayIdx - 1 ? (d.streak % 7) + 1 : 1;   // a missed day resets the chain to day 1
-        d.last = dayIdx; amount = DAILY[d.streak - 1]; claimed = true; save();
+        d.last = dayIdx; amount = DAILY[d.streak - 1]; claimed = true; giveStars(me, amount); save();
       }
       const alreadyToday = d.last === dayIdx;
       const nextStreak = alreadyToday ? (d.streak % 7) + 1 : (d.last === dayIdx - 1 ? (d.streak % 7) + 1 : 1);
-      return send(res, 200, { ok: true, claimed, amount, streak: d.streak || 0, claimedToday: alreadyToday, nextAmount: DAILY[nextStreak - 1], nextAt, now });
+      return send(res, 200, { ok: true, wallet: walView(me), claimed, amount, streak: d.streak || 0, claimedToday: alreadyToday, nextAmount: DAILY[nextStreak - 1], nextAt, now });
     }
 
     if (url.pathname === "/api/profile") {
@@ -474,7 +546,7 @@ const server = http.createServer(async (req, res) => {
         const av = b.avatar === "" ? "" : cleanAvatar(b.avatar);
         if (av !== null && av !== (me.avatar || "")) { me.avatar = av; me.avatarV = Date.now(); if (av) me.upd.avatar = me.avatarV; }
       }
-      if (b.card !== undefined) me.card = cleanCard(b.card);
+      if (b.card !== undefined) { me.card = cleanCard(b.card); me.card.gram = walletOf(me).gram; }   // the card shows the REAL balance, not what the app says
       if (b.worn !== undefined) { const wg = b.worn ? cleanGift(String(b.worn).slice(0, 4000)) : null; me.worn = wg && wg.crafted && wg.variant ? wg : null; }
       if (b.gifts !== undefined) {
         let gj = null; try { gj = typeof b.gifts === "string" ? JSON.parse(b.gifts) : b.gifts; } catch (e) {}
@@ -515,9 +587,9 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, extras: target.extras });
       }
       let payload = null;
-      if (kind === "stars" || kind === "gram") { const d = Math.round(Number(b.amount) || 0); if (!d || Math.abs(d) > 1e9) return send(res, 400, { error: "Неверная сумма" }); payload = { kind, amount: d }; }
-      else if (kind === "gift") { const g = cleanGift(JSON.stringify(b.gift || {})); if (!g) return send(res, 400, { error: "Неверный подарок" }); payload = { kind, gift: g }; showAdd(target, g); }
-      else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 24) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); showDel(target, payload.giftId, payload.nft, payload.variant, 0); }
+      if (kind === "stars" || kind === "gram") { const d = Math.round(Number(b.amount) || 0); if (!d || Math.abs(d) > 1e9) return send(res, 400, { error: "Неверная сумма" }); payload = { kind, amount: d }; if (kind === "stars") giveStars(target, d); else giveGram(target, d); }   // the server changes the balance itself
+      else if (kind === "gift") { const g = cleanGift(JSON.stringify(b.gift || {})); if (!g) return send(res, 400, { error: "Неверный подарок" }); g.uid = mintUid(); if (g.crafted && (!g.variant || g.variant === "original")) g.acq = Date.now(); payload = { kind, gift: g }; showAdd(target, g); regItem(t, g); }
+      else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 24) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); showDel(target, payload.giftId, payload.nft, payload.variant, 0); for (const k of Object.keys(db.items)) { const it = db.items[k]; if (it.o === t && it.g.id === payload.giftId && !!it.g.crafted === payload.nft && (!payload.variant || it.g.variant === payload.variant)) { delete db.items[k]; break; } } }
       else return send(res, 400, { error: "Неизвестное действие" });
       const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to: t, type: "grant", content: JSON.stringify(payload), ts: Date.now() };
       (db.inbox[t] = db.inbox[t] || []).push(m);
@@ -559,16 +631,21 @@ const server = http.createServer(async (req, res) => {
         const to = String(b.to || "").replace(/\D/g, "");
         const target = db.users[to];
         if (!target || db.revoked.includes(to) || to === me.id) return send(res, 404, { error: "Пользователь не найден" });
-        const g = cleanGift(typeof b.gift === "string" ? b.gift : JSON.stringify(b.gift || {}));
-        if (!validNft(g)) return send(res, 400, { error: "Передать можно только NFT" });
-        g.fromName = me.name; g.anonymous = false;
+        const g0 = cleanGift(typeof b.gift === "string" ? b.gift : JSON.stringify(b.gift || {}));
+        const it = g0 && itemOf(g0.uid, me.id);
+        if (!it || !validNft(it.g)) return send(res, 403, { error: "Этот NFT не подтверждён сервером — передать его нельзя" });
+        if (!payStars(me, 25)) return send(res, 402, { error: "Не хватает ⭐ — комиссия за передачу 25", wallet: walView(me) });
+        const g = Object.assign({}, it.g, { fromName: me.name, anonymous: false });
+        it.o = to; it.g = g;
         showAdd(target, g); showDel(me, g.id, true, g.variant, g.num);
         queueGrant(to, me, { kind: "gift", gift: g, fromName: me.name, note: me.name + " передал(а) вам NFT «" + g.name + " #" + g.num + "»" });
-        save(); return send(res, 200, { ok: true });
+        save(); return send(res, 200, { ok: true, wallet: walView(me) });
       }
       if (url.pathname === "/api/market/list") {
-        const g = cleanGift(typeof b.gift === "string" ? b.gift : JSON.stringify(b.gift || {}));
-        if (!validNft(g)) return send(res, 400, { error: "На маркет можно выставить только NFT" });
+        const g0 = cleanGift(typeof b.gift === "string" ? b.gift : JSON.stringify(b.gift || {}));
+        const it = g0 && itemOf(g0.uid, me.id);
+        if (!it || !validNft(it.g)) return send(res, 403, { error: "Этот NFT не подтверждён сервером — продать его нельзя" });
+        const g = Object.assign({}, it.g);
         const cur = b.cur === "gram" ? "gram" : "stars";
         let price = Number(b.price);
         if (!(price > 0) || price > 1e7) return send(res, 400, { error: "Неверная цена" });
@@ -580,6 +657,7 @@ const server = http.createServer(async (req, res) => {
         g.fromName = ""; 
         const l = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), seller: me.id, sellerName: me.name, gift: g, cur, price, ts: Date.now() };
         showDel(me, g.id, true, g.variant, g.num);
+        it.o = "market";
         db.market.push(l); save();
         return send(res, 200, { ok: true, id: l.id });
       }
@@ -589,20 +667,27 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/market/cancel") {
         if (l.seller !== me.id) return send(res, 403, { error: "Это не ваш лот" });
         db.market.splice(i, 1);
+        if (!l.gift.uid) l.gift.uid = mintUid();
+        if (db.items[l.gift.uid]) db.items[l.gift.uid].o = me.id; else regItem(me.id, l.gift);
         showAdd(me, l.gift);
         queueGrant(me.id, me, { kind: "gift", gift: l.gift, fromName: "Маркет", note: "NFT «" + l.gift.name + " #" + l.gift.num + "» снят с продажи" });
         save(); return send(res, 200, { ok: true });
       }
       // buy: the lot is removed first (so nobody else can take it), then the NFT goes to the buyer and 95% of the price to the seller
       if (l.seller === me.id) return send(res, 400, { error: "Нельзя купить свой лот" });
+      const paidOk = l.cur === "stars" ? payStars(me, l.price) : payGram(me, l.price);
+      if (!paidOk) return send(res, 402, { error: "Не хватает " + (l.cur === "stars" ? "⭐" : "GRAM"), wallet: walView(me) });
       db.market.splice(i, 1);
+      if (!l.gift.uid) l.gift.uid = mintUid();
+      if (db.items[l.gift.uid]) db.items[l.gift.uid].o = me.id; else regItem(me.id, l.gift);
       const seller = db.users[l.seller];
       showAdd(me, Object.assign({}, l.gift, { fromName: l.sellerName }));
       if (l.gift.id === "dog") dogState().last = { ts: Date.now(), price: l.price, cur: l.cur }; else if (NFT_COLL_IDS.includes(l.gift.id)) econState().last[l.gift.id] = { ts: Date.now(), price: l.price, cur: l.cur };
       const net = l.cur === "stars" ? Math.floor(l.price * 0.95) : cutAmt(l.price * 0.95);
       queueGrant(me.id, seller || me, { kind: "gift", gift: Object.assign({}, l.gift, { fromName: l.sellerName }), fromName: l.sellerName, note: "Вы купили NFT «" + l.gift.name + " #" + l.gift.num + "»" });
+      if (seller) { if (l.cur === "stars") giveStars(seller, net); else giveGram(seller, net); }
       if (seller) queueGrant(seller.id, me, { kind: l.cur, amount: net, label: "Продажа NFT на маркете", note: "Ваш NFT «" + l.gift.name + " #" + l.gift.num + "» купили: +" + net + (l.cur === "stars" ? " ⭐" : " GRAM") });
-      save(); return send(res, 200, { ok: true, cur: l.cur, price: l.price });
+      save(); return send(res, 200, { ok: true, cur: l.cur, price: l.price, wallet: walView(me) });
     }
 
     if (url.pathname === "/api/send") {
@@ -616,6 +701,9 @@ const server = http.createServer(async (req, res) => {
         const amt = Math.round(Number(content) * 100) / 100;
         if (!(amt > 0) || amt > 1e6) return send(res, 400, { error: "Неверная сумма" });
         content = String(amt);
+        if (to === me.id) return send(res, 400, { error: "Нельзя отправить себе" });
+        if (!payGram(me, amt)) { return send(res, 402, { error: "Недостаточно GRAM", wallet: walView(me) }); }
+        giveGram(target, amt);
       }
       if (type === "gift") {
         let g = cleanGift(content);
@@ -625,7 +713,10 @@ const server = http.createServer(async (req, res) => {
           if (soldOut(g.id)) return send(res, 409, { error: "Этот подарок распродан", ...econInfo().gifts[g.id] });
           g = Object.assign({}, g, { price: priceOf(g.id), crafted: false, variant: "", model: "", backdrop: null, pattern: null, num: 0, origin: "", modelPerm: 0, backdropPerm: 0, patternPerm: 0 });
         }
+        if (!isOwner && !payStars(me, g.price)) return send(res, 402, { error: "Недостаточно ⭐ Stars — нужно " + g.price, wallet: walView(me) });
         if (!isOwner) bumpSold(g.id, g.price);
+        g.uid = mintUid(); if (g.crafted && (!g.variant || g.variant === "original")) g.acq = Date.now();
+        regItem(to, g);
         content = JSON.stringify(g);
         showAdd(target, g);
       }
@@ -635,7 +726,7 @@ const server = http.createServer(async (req, res) => {
       if (db.inbox[to].length > 500) db.inbox[to].shift();
       save();
       const delivered = push(to, "message", m);
-      return send(res, 200, { ok: true, id: m.id, delivered, ts: m.ts });
+      return send(res, 200, { ok: true, id: m.id, delivered, ts: m.ts, wallet: walView(me) });
     }
 
     if (url.pathname === "/api/dog/buy") {   // buy one Resistance Dog (Original) for yourself or send it to somebody; the server hands out the number
@@ -648,11 +739,14 @@ const server = http.createServer(async (req, res) => {
       const to = String(b.to || "").replace(/\D/g, "");
       let target = null;
       if (to && to !== me.id) { target = db.users[to]; if (!target || db.revoked.includes(to)) return send(res, 404, { error: "Пользователь не найден" }); }
+      if (!payStars(me, dogPrice)) return send(res, 402, { error: "Недостаточно ⭐ Stars — нужно " + dogPrice, wallet: walView(me) });
       bumpSold(gid, dogPrice);
       const anonymous = !!b.anonymous;
       const isDog = NFT_SHOP_IDS.includes(gid);   // "dog" / "bowl": NFT originals
       const g = cleanGift(JSON.stringify({ id: gid, name: NFT_META[gid] ? NFT_META[gid].name : String(b.name || gid), icon: NFT_META[gid] ? NFT_META[gid].icon : String(b.icon || "🎁"), price: dogPrice, bg: isDog ? "" : String(b.bg || ""), num: soldOf(gid), uid: Date.now() + "-" + crypto.randomBytes(3).toString("hex"), crafted: isDog, anonymous, acq: Date.now(), variant: isDog ? "original" : "",
         comment: String(b.comment || "").slice(0, 100), fromName: me.name, date: new Date().toLocaleDateString("ru-RU") }));
+      g.uid = mintUid(); if (NFT_SHOP_IDS.includes(gid)) g.acq = Date.now();
+      regItem(target ? target.id : me.id, g);
       let delivered = false, mid = null;
       if (target) {
         showAdd(target, g);
@@ -663,7 +757,100 @@ const server = http.createServer(async (req, res) => {
         save();
         delivered = push(to, "message", m);
       } else save();
-      return send(res, 200, { ok: true, gift: g, id: mid, delivered, ...econInfo().gifts[gid], price: dogPrice });
+      return send(res, 200, { ok: true, gift: g, id: mid, delivered, ...econInfo().gifts[gid], price: dogPrice, wallet: walView(me) });
+    }
+
+    // ---------------- wallet / NFT actions (the server is the only place where ⭐ and GRAM change) ----------------
+    if (url.pathname === "/api/wallet") {
+      if (limited("wallet:" + me.id, 60, 60000)) return send(res, 429, { error: "Слишком быстро" });
+      const w = walletOf(me);
+      if (b.init && !w.init && typeof b.init === "object") {   // ONE time: an account that existed before this update hands over its old local balance and gifts
+        w.stars = Math.floor(w.stars + Math.max(0, Math.min(1e9, Math.floor(Number(b.init.stars) || 0))));
+        w.gram = r2(w.gram + Math.max(0, Math.min(1e12, r2(Number(b.init.gram) || 0))));
+        w.init = true;
+        for (const m of db.inbox[me.id] || []) {   // things that were queued for this account BEFORE the update were never counted by anybody: count them now
+          if (!(m.ts < walletEpoch())) continue;
+          try {
+            if (m.type === "gram") giveGram(me, Math.max(0, Math.min(1e6, Number(m.content) || 0)));
+            else if (m.type === "grant") { const p = JSON.parse(m.content); if (p.kind === "stars") giveStars(me, Number(p.amount) || 0); else if (p.kind === "gram") giveGram(me, Number(p.amount) || 0); else if (p.kind === "gift" && p.gift) { const g = cleanGift(JSON.stringify(p.gift)); if (g && g.uid && !db.items[g.uid]) regItem(me.id, g); } }
+            else if (m.type === "gift") { const g = cleanGift(m.content); if (g && g.uid && !db.items[g.uid]) regItem(me.id, g); }
+          } catch (e) {}
+        }
+        for (const raw of (Array.isArray(b.init.items) ? b.init.items : []).slice(0, 400)) {
+          const g = cleanGift(JSON.stringify(raw || {}));
+          if (!g || !g.uid || db.items[g.uid] || !(g.id === "trophy" || g.id in BASE_PRICES)) continue;
+          if (g.crafted) { if (!validNft(g) && !(g.id === "trophy" && g.variant === "original")) continue; } else g.price = Math.min(g.price, priceOf(g.id));
+          regItem(me.id, g);
+        }
+        save();
+      }
+      return send(res, 200, { ok: true, wallet: walView(me) });
+    }
+    if (url.pathname === "/api/wallet/spend") {
+      if (limited("wspend:" + me.id, 40, 60000)) return send(res, 429, { error: "Слишком быстро" });
+      const reason = String(b.reason || "");
+      if (reason === "verify") { if (!payStars(me, 100)) return send(res, 402, { error: "Недостаточно ⭐ Stars — нужно 100", wallet: walView(me) }); save(); return send(res, 200, { ok: true, wallet: walView(me) }); }
+      if (reason === "transfer") {
+        const amt = Math.floor(Number(b.amount));
+        if (!(amt >= 1 && amt <= 1e7)) return send(res, 400, { error: "Неверная сумма" });
+        const to = String(b.to || "").replace(/\D/g, "");
+        const target = to && to !== me.id ? db.users[to] : null;
+        if (to && to !== me.id && (!target || db.revoked.includes(to))) return send(res, 404, { error: "Пользователь не найден" });
+        if (!payStars(me, amt)) return send(res, 402, { error: "Недостаточно ⭐ Stars — нужно " + amt, wallet: walView(me) });
+        if (target) { giveStars(target, amt); queueGrant(to, me, { kind: "stars", amount: amt, label: "Перевод от " + me.name, note: "⭐ " + me.name + " перевёл(а) вам " + amt + " Stars", fromTransfer: true }); }
+        save(); return send(res, 200, { ok: true, wallet: walView(me) });
+      }
+      if (reason === "gift") {   // an ordinary gift for a chat that is not a real user (saved messages, bots): paid here, numbered here
+        const gid = String(b.id || "");
+        if (!(gid in BASE_PRICES) || NFT_SHOP_IDS.includes(gid) || supplyOf(gid) > 0) return send(res, 400, { error: "Этот подарок так купить нельзя" });
+        const price = priceOf(gid);
+        if (!payStars(me, price)) return send(res, 402, { error: "Недостаточно ⭐ Stars — нужно " + price, wallet: walView(me) });
+        bumpSold(gid, price);
+        const g = cleanGift(JSON.stringify({ id: gid, name: String(b.name || gid), icon: String(b.icon || "🎁"), bg: String(b.bg || ""), price, num: 0, crafted: false, uid: mintUid(), comment: String(b.comment || "").slice(0, 100), anonymous: !!b.anonymous, fromName: me.name, date: new Date().toLocaleDateString("ru-RU") }));
+        regItem(me.id, g); save();
+        return send(res, 200, { ok: true, gift: g, wallet: walView(me) });
+      }
+      return send(res, 400, { error: "Неизвестная операция" });
+    }
+    if (url.pathname === "/api/nft/upgrade") {
+      if (limited("nftup:" + me.id, 20, 60000)) return send(res, 429, { error: "Слишком быстро" });
+      const it = itemOf(b.uid, me.id);
+      if (!it) return send(res, 403, { error: "Этот подарок не подтверждён сервером" });
+      const g = it.g;
+      if (!g.crafted || g.variant !== "original" || !NFT_DATA[g.id]) return send(res, 400, { error: "Этот подарок нельзя улучшить" });
+      const cost = upCostNow(g.id, g.acq, Date.now());
+      if (!payStars(me, cost)) return send(res, 402, { error: "Недостаточно ⭐ Stars — улучшение стоит " + cost, cost, wallet: walView(me) });
+      const out = mintModel(g.id, g, false); out.origin = "upgrade"; it.g = out;
+      save(); return send(res, 200, { ok: true, gift: out, cost, wallet: walView(me) });
+    }
+    if (url.pathname === "/api/nft/craft") {
+      if (limited("nftcraft:" + me.id, 20, 60000)) return send(res, 429, { error: "Слишком быстро" });
+      const uids = Array.isArray(b.uids) ? b.uids.map(String).slice(0, 4) : [];
+      if (!uids.length || new Set(uids).size !== uids.length) return send(res, 400, { error: "Выбери подарки" });
+      const its = uids.map((u) => itemOf(u, me.id));
+      if (its.some((x) => !x || !x.g.crafted || !NFT_DATA[x.g.id])) return send(res, 403, { error: "Подарок не подтверждён сервером" });
+      const cid = its[0].g.id;
+      if (its.some((x) => x.g.id !== cid)) return send(res, 400, { error: "Крафт работает только внутри одной коллекции" });
+      if (!craftOf(cid)) return send(res, 403, { error: "Крафт этой коллекции выключен" });
+      const chance = Math.min(95, its.reduce((a, x) => a + craftChanceFor(x.g), 0));
+      const success = Math.random() * 100 < chance;
+      for (const x of its) { delete db.items[x.g.uid]; showDel(me, x.g.id, true, x.g.variant, x.g.num); }
+      let out = null;
+      if (success) {
+        const e = econState(); e.crafted = e.crafted || {}; const n = (e.crafted[cid] = (e.crafted[cid] || 0) + 1);
+        const d = NFT_DATA[cid];
+        const base = { id: cid, name: d.name, icon: d.icon, price: cid in BASE_PRICES ? priceOf(cid) : its[0].g.price, num: (cid in BASE_PRICES ? soldOf(cid) : 0) + n, uid: mintUid(), crafted: true, anonymous: false, comment: "", fromName: "Изготовление", origin: "craft", date: new Date().toLocaleDateString("ru-RU"), acq: Date.now() };
+        out = mintModel(cid, base, true); regItem(me.id, out);
+      }
+      save(); return send(res, 200, { ok: true, success, chance, gift: out, wallet: walView(me) });
+    }
+    if (url.pathname === "/api/nft/exchange") {
+      const it = itemOf(b.uid, me.id);
+      if (!it || it.g.crafted || !(it.g.id in BASE_PRICES)) return send(res, 403, { error: "Этот подарок нельзя обменять" });
+      const v = Math.floor((it.g.price || 0) * 0.85);
+      if (v <= 0) return send(res, 400, { error: "Нечего обменивать" });
+      delete db.items[it.g.uid]; giveStars(me, v); save();
+      return send(res, 200, { ok: true, value: v, wallet: walView(me) });
     }
 
     if (url.pathname === "/api/link/create") {   // a signed-in device asks for a one-time code to link another device
@@ -708,10 +895,13 @@ const server = http.createServer(async (req, res) => {
       const e = econState(); const id = String(b.id || "");
       if (b.upgradeFor !== undefined) {
         const uid = String(b.upgradeFor); if (!(uid in BASE_UPGRADE)) return send(res, 400, { error: "Неизвестная коллекция" });
-        e.upgradeMin = e.upgradeMin || {}; e.upgradeDecay = e.upgradeDecay || {};
-        if (b.cost !== undefined) { const c = Math.round(Number(b.cost)); if (!(c >= 0 && c <= 1e7)) return send(res, 400, { error: "Неверная цена" }); e.upgrade[uid] = c; }
-        if (b.min !== undefined) { const c = Math.round(Number(b.min)); if (!(c >= 0 && c <= 1e7)) return send(res, 400, { error: "Неверная минимальная цена" }); e.upgradeMin[uid] = c; }
-        if (b.decay !== undefined) { const c = Number(b.decay); if (!(c >= 0 && c <= 1e6)) return send(res, 400, { error: "Неверное снижение в минуту" }); e.upgradeDecay[uid] = Math.round(c * 1e6) / 1e6; }
+        e.upFirst = e.upFirst || {}; e.upLast = e.upLast || {}; e.upHours = e.upHours || {};
+        let nf = upFirstOf(uid), nl = upLastOf(uid), nh = upHoursOf(uid);
+        if (b.cost !== undefined) { nf = Math.round(Number(b.cost)); if (!(nf >= 1 && nf <= 1e9)) return send(res, 400, { error: "Первая цена от 1 до 1 000 000 000" }); }
+        if (b.min !== undefined) { nl = Math.round(Number(b.min)); if (!(nl >= 1 && nl <= 1e9)) return send(res, 400, { error: "Последняя цена от 1" }); }
+        if (b.hours !== undefined) { nh = Math.round(Number(b.hours)); if (!(nh >= 1 && nh <= 720)) return send(res, 400, { error: "Время улучшения от 1 до 720 часов" }); }
+        if (nl > nf) return send(res, 400, { error: "Последняя цена не может быть выше первой" });
+        e.upFirst[uid] = nf; e.upLast[uid] = nl; e.upHours[uid] = nh;
         save(); return send(res, 200, { ok: true, ...econInfo() });
       }
       if (b.craftFor !== undefined) {

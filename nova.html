@@ -1296,8 +1296,8 @@ const NFT_VARIANTS = [{ id: "original", name: "Original", color: "#94a3b8" }, ..
 // upgrading (50 ⭐) rolls one of the models. permille = rarity weight from models.json. Only models that have /anims/dog_<id>.json are listed:
 // to add a model, put dog_<id>.json into the anims folder and add one line here.
 const DOG_SUPPLY = 1000, DOG_PRICE = 4000, DOG_UPGRADE_COST = 50;   // only fallbacks: the real price / supply / upgrade cost come from the server (admin -> Экономика)
-const ECON = { gifts: {}, upgrade: {}, upgradeMin: {}, upgradeDecay: {}, craft: {} };   // server economy overrides, filled by applyEcon()
-function applyEcon(e) { if (e && e.gifts) { ECON.gifts = e.gifts; ECON.upgrade = e.upgrade || {}; ECON.upgradeMin = e.upgradeMin || {}; ECON.upgradeDecay = e.upgradeDecay || {}; ECON.craft = e.craft || {}; } }
+const ECON = { gifts: {}, upgrade: {}, upgradeMin: {}, upgradeDecay: {}, upgradeHours: {}, upgradeTable: {}, skew: 0, craft: {} };   // server economy overrides, filled by applyEcon()
+function applyEcon(e) { if (e && e.gifts) { ECON.gifts = e.gifts; ECON.upgrade = e.upgrade || {}; ECON.upgradeMin = e.upgradeMin || {}; ECON.upgradeDecay = e.upgradeDecay || {}; ECON.upgradeHours = e.upgradeHours || {}; ECON.upgradeTable = e.upgradeTable || {}; if (e.now) ECON.skew = e.now - Date.now(); ECON.craft = e.craft || {}; } }
 function effPrice(g) { const e = g && ECON.gifts[g.id]; return e && e.price > 0 ? e.price : (g ? g.price : 0); }
 const NFT_DOG = { id: "dog", name: "Resistance Dog", icon: "🐶", price: DOG_PRICE, bg: "from-slate-600 to-slate-900", nft: true };
 // ----- Rarity: Обычный (white) / Редкий (green) / Эпический (purple) / Легендарный (yellow, twinkling stars) -----
@@ -1396,19 +1396,19 @@ function nftKey(g) { return g && isCollNft(g.id) ? g.id + "_" + g.variant : (g &
 const ALL_GIFT_DEFS = [...GIFTS, NFT_TROPHY, ...NFT_COLL_IDS.map((id) => NFT_COLLS[id].def)];
 const NFT_CRAFT_IDS = ["trophy", ...NFT_COLL_IDS];
 function craftEnabled(id) { const v = ECON.craft[id]; return typeof v === "boolean" ? v : id !== "trophy"; }   // admin switch; default: only Resistance Dog and Creamy Bowl
-// Upgrade price: fixed, or (Creamy Bowl) falling evenly every minute since the purchase down to a floor. Returns the price now and the ms left until the floor.
+// Upgrade price by the HOUR (the table comes from the server: first price -> last price over N hours, set in admin -> Экономика). The server charges the real price itself.
+// Returns the price now, ms until the next hourly drop, the next price and the final price.
 function upgradeInfo(g, now0) {
   const id = g && isCollNft(g.id) ? g.id : "trophy";
-  const start = nftColl(id).upgrade;
-  const min = Number.isFinite(ECON.upgradeMin[id]) ? Math.min(start, ECON.upgradeMin[id]) : start;
-  const dec = Number(ECON.upgradeDecay[id]) || 0;
-  if (!(dec > 0) || min >= start || !g || !g.acq) return { cost: start, msLeft: 0 };
-  const now = now0 || Date.now();
-  const mins = Math.max(0, Math.floor((now - g.acq) / 60000));
-  const cost = Math.max(min, Math.ceil(start - dec * mins - 1e-9));
-  if (cost <= min) return { cost: min, msLeft: 0 };
-  return { cost, msLeft: Math.max(0, ((start - min) / dec) * 60000 - (now - g.acq)) };
+  const tab = ECON.upgradeTable[id];
+  if (!tab || !tab.length) { const c = nftColl(id).upgrade; return { cost: c, msLeft: 0, next: null, last: c }; }
+  const last = tab[tab.length - 1];
+  if (!g || !g.acq) return { cost: last, msLeft: 0, next: null, last };
+  const el = (now0 || Date.now()) + (ECON.skew || 0) - g.acq, h = Math.max(0, Math.floor(el / 3600000));
+  if (h >= tab.length - 1) return { cost: last, msLeft: 0, next: null, last };
+  return { cost: tab[h], msLeft: (h + 1) * 3600000 - el, next: tab[h + 1], last };
 }
+const fmtStars = (n) => (n >= 1e6 ? (Math.round(n / 1e5) / 10) + "M" : n >= 1e4 ? (Math.round(n / 100) / 10) + "k" : String(n));
 function fmtHMS(ms) { const t = Math.max(0, Math.ceil(ms / 1000)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = t % 60; return h + ":" + String(m).padStart(2, "0") + ":" + String(x).padStart(2, "0"); }
 function UpgradeButton({ gift, starsBalance, onClick, accent, full }) {
   const [now, setNow] = useState(Date.now());
@@ -1419,9 +1419,9 @@ function UpgradeButton({ gift, starsBalance, onClick, accent, full }) {
   return (
     <div className={full ? "w-full mt-3" : "flex flex-col items-center shrink-0"}>
       <button onClick={onClick} disabled={dis} className={(full ? "w-full py-3 text-sm flex items-center justify-center gap-2 " : "px-3 py-2 text-xs ") + "rounded-xl font-semibold text-white disabled:opacity-40"} style={{ background: accentGradient(accent, 90) }}>
-        <span>✨</span>Улучшить{full ? " подарок" : ""} · ⭐ {info.cost}
+        <span>✨</span>Улучшить{full ? " подарок" : ""} · ⭐ {info.cost >= 10000 ? info.cost.toLocaleString("ru-RU") : info.cost}
       </button>
-      {ticking && <span className="text-[10px] text-slate-400 mt-1 leading-none">⏳ {fmtHMS(info.msLeft)} до ⭐ {nftColl(gift.id).upgrade && Number.isFinite(ECON.upgradeMin[gift.id]) ? ECON.upgradeMin[gift.id] : ""}</span>}
+      {ticking && <span className="text-[10px] text-slate-400 mt-1 leading-none">⏳ {fmtHMS(info.msLeft)} до ⭐ {fmtStars(info.next)}</span>}
     </div>
   );
 }
@@ -1641,7 +1641,74 @@ function loadNftData(variant) {
   if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^(gift_|dog_|bowl_|horse_|lamp_)/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); }).catch((e) => { const mm = /^(dog|bowl|horse|lamp)_(?!original$)/.exec(variant); if (mm) return loadNftData(mm[1] + "_original"); throw e; });   // a model without its own file yet shows the collection's plain Original animation
   return NFT_CACHE[variant];
 }
-function NftAnim({ variant, style, fallback, animated, still }) {
+// Small cards show a single still frame. Instead of one live Lottie (svg DOM tree) per card we render each (variant, frame) ONCE
+// into a PNG and reuse it everywhere - rendering goes through a one-at-a-time idle queue so scrolling / opening screens never stalls.
+const STILL_CACHE = {};   // key -> dataURL, or "" when it could not be rendered (then we fall back to a live svg)
+const STILL_WAIT = {};    // key -> [callbacks]
+const STILL_QUEUE = [];
+let STILL_BUSY = false;
+function stillPump() {
+  if (STILL_BUSY || !STILL_QUEUE.length) return;
+  STILL_BUSY = true;
+  const job = STILL_QUEUE.shift();
+  const done = (url) => {
+    STILL_CACHE[job.key] = url || "";
+    const cbs = STILL_WAIT[job.key] || []; delete STILL_WAIT[job.key];
+    cbs.forEach((f) => { try { f(STILL_CACHE[job.key]); } catch (e) {} });
+    STILL_BUSY = false;
+    setTimeout(stillPump, 16);
+  };
+  let holder = null, anim = null;
+  const clean = () => { try { anim && anim.destroy(); } catch (e) {} try { holder && holder.remove(); } catch (e) {} };
+  // SVG renderer on purpose: the canvas renderer ignores the transparency stops of glow gradients and paints them as a solid disc.
+  loadNftData(job.variant).then((data) => {
+    try {
+      holder = document.createElement("div");
+      holder.style.cssText = "position:fixed;left:-9999px;top:0;width:192px;height:192px;pointer-events:none;opacity:0";
+      document.body.appendChild(holder);
+      anim = window.lottie.loadAnimation({ container: holder, renderer: "svg", loop: false, autoplay: false, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: { preserveAspectRatio: "xMidYMid meet" } });
+      try { anim.setSubframe(false); } catch (e) {}
+      anim.goToAndStop(Math.floor((anim.totalFrames || 60) * job.still), true);
+      const svg = holder.querySelector("svg");
+      if (!svg) { clean(); done(""); return; }
+      const cl = svg.cloneNode(true); cl.setAttribute("width", "192"); cl.setAttribute("height", "192"); cl.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      cl.removeAttribute("style");
+      const svgUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(cl));
+      clean();
+      const img = new Image();
+      img.onload = () => {
+        let url = svgUrl;
+        try { const c = document.createElement("canvas"); c.width = 288; c.height = 288; c.getContext("2d").drawImage(img, 0, 0, 288, 288); url = c.toDataURL("image/png"); } catch (e) {}
+        done(url);
+      };
+      img.onerror = () => done("");
+      img.src = svgUrl;
+    } catch (e) { clean(); done(""); }
+  }).catch(() => done(""));
+}
+function requestStill(variant, still, cb) {
+  const key = variant + "@" + still;
+  if (key in STILL_CACHE) { cb(STILL_CACHE[key]); return; }
+  if (STILL_WAIT[key]) { STILL_WAIT[key].push(cb); return; }
+  STILL_WAIT[key] = [cb]; STILL_QUEUE.push({ key, variant, still });
+  const run = window.requestIdleCallback ? () => window.requestIdleCallback(stillPump, { timeout: 400 }) : () => setTimeout(stillPump, 0);
+  run();
+}
+function NftStill({ variant, still, style, fallback }) {
+  const key = variant + "@" + still;
+  const [url, setUrl] = useState(key in STILL_CACHE ? STILL_CACHE[key] : null);
+  useEffect(() => {
+    let dead = false;
+    if (key in STILL_CACHE) { setUrl(STILL_CACHE[key]); return; }
+    setUrl(null);
+    requestStill(variant, still, (u) => { if (!dead) setUrl(u); });
+    return () => { dead = true; };
+  }, [key]);
+  if (url) return <img src={url} alt="" draggable={false} decoding="async" style={{ ...style, objectFit: "contain", pointerEvents: "none" }} />;
+  if (url === "") return <NftAnimLive variant={variant} still={still} style={style} fallback={fallback} />;
+  return <div style={style} />;
+}
+function NftAnimLive({ variant, style, fallback, animated, still }) {
   const ref = useRef(null);
   const [failed, setFailed] = useState(!window.lottie);
   useEffect(() => {
@@ -1649,8 +1716,7 @@ function NftAnim({ variant, style, fallback, animated, still }) {
     let anim = null, dead = false;
     loadNftData(variant).then((data) => {
       if (dead || !ref.current) return;
-      // Only the big detail view plays (canvas, cheap); every small card is a single still frame, so lists/profile stay smooth.
-      anim = window.lottie.loadAnimation({ container: ref.current, renderer: animated ? "canvas" : "svg", loop: true, autoplay: !!animated, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: animated ? { preserveAspectRatio: "xMidYMid meet", clearCanvas: true, progressiveLoad: true } : { preserveAspectRatio: "xMidYMid meet" } });
+      anim = window.lottie.loadAnimation({ container: ref.current, renderer: animated && !/^(horse_|lamp_|bowl_)/.test(variant) ? "canvas" : "svg", loop: true, autoplay: !!animated, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: animated && !/^(horse_|lamp_|bowl_)/.test(variant) ? { preserveAspectRatio: "xMidYMid meet", clearCanvas: true, progressiveLoad: true } : { preserveAspectRatio: "xMidYMid meet" } });
       try { anim.setSubframe(false); } catch (e) {}
       if (!animated) { try { anim.goToAndStop(Math.floor((anim.totalFrames || 60) * (still || 0.35)), true); } catch (e) {} }
     }).catch(() => { NFT_CACHE[variant] = null; if (!dead) setFailed(true); });
@@ -1658,6 +1724,10 @@ function NftAnim({ variant, style, fallback, animated, still }) {
   }, [variant, !!animated]);
   if (failed) return fallback || null;
   return <div ref={ref} style={style} />;
+}
+function NftAnim(props) {
+  if (!props.animated && window.lottie) return <NftStill variant={props.variant} still={props.still || 0.35} style={props.style} fallback={props.fallback} />;
+  return <NftAnimLive {...props} />;
 }
 
 /* ---------- Realistic collectible-style gifts: numbered copies, backdrop / model / pattern with rarity ---------- */
@@ -1809,7 +1879,13 @@ function CraftedTag({ big }) {
   );
 }
 
-function GiftArt({ gift, size, tag, preview, animate }) {
+// Icon of a collection gift (horse, lamp, dog, bowl) = its real picture (still frame of the original animation); plain emoji only for ordinary gifts / as a fallback.
+function GiftIcon({ def, px }) {
+  if (def && isCollNft(def.id)) return <NftAnim variant={def.id + "_original"} still={0.9} style={{ width: px, height: px, display: "inline-block", flexShrink: 0 }} fallback={<span className="leading-none" style={{ fontSize: px * 0.8 }}>{def.icon}</span>} />;
+  return <span className="leading-none" style={{ fontSize: px * 0.8 }}>{def ? def.icon : ""}</span>;
+}
+const GiftArt = React.memo(GiftArtImpl);
+function GiftArtImpl({ gift, size, tag, preview, animate }) {
   const g = normalizeGift(gift);
   const animReady = useAnimReady(g.id);
   const big = size === "lg";
@@ -4714,6 +4790,7 @@ function SettingsScreen({
   );
 }
 
+const CraftNet = { fn: null };   // set by the App when connected: asks the server to craft
 const NetCheck = { fn: null };   // set by the app: asks the server whether a @username is free (null = offline / unknown)
 const TAKEN_USERNAMES = ["telegram", "admin", "support", "novagram", "test", "root", "moderator", "help", "team"];
 
@@ -5546,10 +5623,22 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
 
   function setSlot(i, entry) { setSlots((prev) => prev.map((s, k) => (k === i ? entry : s))); }
 
-  function startCraft() {
-    if (!filled.length || busy || soldOut) return;
-    const success = Math.random() * 100 < chance;
-    const inst = success ? craftBuildResult(filled, sold) : null;
+  const craftingRef = useRef(false);
+  async function startCraft() {
+    if (!filled.length || busy || soldOut || craftingRef.current) return;
+    let success, inst;
+    if (!demo && CraftNet.fn) {   // connected: the SERVER rolls the dice, takes the gifts and mints the result
+      craftingRef.current = true;
+      let r = null;
+      try { r = await CraftNet.fn(filled); } catch (e) { r = null; }
+      craftingRef.current = false;
+      if (!r) return;
+      success = !!r.success; inst = success && r.gift ? normalizeGift(r.gift) : null;
+      if (success && !inst) success = false;
+    } else {
+      success = Math.random() * 100 < chance;
+      inst = success ? craftBuildResult(filled, sold) : null;
+    }
     const cx = [[-101, -42], [-101, 42], [101, -42], [101, 42]];
     const fly = [];
     slots.forEach((s, i) => {
@@ -5703,7 +5792,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
             <React.Fragment>
               <p className="text-[13px] text-slate-200 leading-snug">Добавьте до 4 подарков, чтобы изготовить</p>
               <p className="text-[13px] text-white font-semibold mt-0.5 flex items-center justify-center gap-1.5">
-                {first ? <React.Fragment><span>{first.icon}</span>{first.name} #{nextNum}.</React.Fragment> : "новый подарок."}
+                {first ? <React.Fragment><GiftIcon def={first} px={20} />{first.name} #{nextNum}.</React.Fragment> : "новый подарок."}
               </p>
               <p className="text-[12px] mt-1.5" style={{ color: demo ? "#c4b5fd" : "#cbd5e1" }}>
                 {demo ? "В демо-режиме ваши подарки остаются у вас." : "В случае неудачи эти подарки пропадут."}
@@ -5717,7 +5806,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
                 ))}
               </div>
               <button onClick={() => setSheet("models")} disabled={!first} className={"mt-2 mx-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] text-white bg-white/10 transition-colors " + (first ? "hover:bg-white/20" : "opacity-40")}>
-                {first ? <span>{first.icon}</span> : null} Модели, которые можно получить <span className="opacity-70">›</span>
+                {first ? <GiftIcon def={first} px={18} /> : null} Модели, которые можно получить <span className="opacity-70">›</span>
               </button>
               <button onClick={startCraft} disabled={!filled.length || soldOut}
                 className={"block w-full mt-3 py-2.5 rounded-xl text-white overflow-hidden transition-opacity " + (!filled.length || soldOut ? "opacity-50" : "hover:opacity-90 active:scale-[0.99]")}
@@ -5798,7 +5887,7 @@ function GiftCraftModal({ accent, inventory, onClose, onCommit, onStarterPack })
                 <div className="flex flex-col gap-1.5">
                   {nftModelShare(cid, true).map((m) => (
                     <div key={m.id} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 text-sm">
-                      <span className="text-slate-100 flex items-center gap-2"><span>{coll.def.icon}</span><span style={{ color: m.color }}>{m.name}</span></span>
+                      <span className="text-slate-100 flex items-center gap-2"><GiftIcon def={coll.def} px={20} /><span style={{ color: m.color }}>{m.name}</span></span>
                       <span className="text-slate-400 text-xs">{m.pct}%</span>
                     </div>
                   ))}
@@ -8671,11 +8760,11 @@ function EconPanel({ accent, enabled, onLoad, onSet }) {
     setBusy(true); const r = await onSet(body); setBusy(false);
     if (r && r.gifts) { setEcon(r); setDraft((p) => ({ ...p, [id]: {} })); setVer((v) => v + 1); }
   }
-  const setDec = (id, v) => setDraft((p) => ({ ...p, ["up_" + id]: { ...(p["up_" + id] || {}), decay: v.replace(",", ".").replace(/[^0-9.]/g, "").slice(0, 10) } }));
+  const setHrs = (id, v) => setDraft((p) => ({ ...p, ["up_" + id]: { ...(p["up_" + id] || {}), hours: v.replace(/[^0-9]/g, "").slice(0, 3) } }));
   async function saveUp(id) {
     const body = { upgradeFor: id };
-    const c = d("up_" + id, "cost"), m = d("up_" + id, "min"), dc = d("up_" + id, "decay");
-    if (c !== null && c !== "") body.cost = Number(c); if (m !== null && m !== "") body.min = Number(m); if (dc !== null && dc !== "") body.decay = Number(dc);
+    const c = d("up_" + id, "cost"), m = d("up_" + id, "min"), dc = d("up_" + id, "hours");
+    if (c !== null && c !== "") body.cost = Number(c); if (m !== null && m !== "") body.min = Number(m); if (dc !== null && dc !== "") body.hours = Number(dc);
     if (Object.keys(body).length === 1) { showToast("Нечего сохранять"); return; }
     setBusy(true); const r = await onSet(body); setBusy(false);
     if (r && r.gifts) { setEcon(r); setDraft((p) => ({ ...p, ["up_" + id]: {} })); setVer((x) => x + 1); }
@@ -8691,7 +8780,7 @@ function EconPanel({ accent, enabled, onLoad, onSet }) {
           return (
             <div key={g.id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3">
               <div className="flex items-center gap-2 mb-2">
-                <span className="text-xl">{g.icon}</span>
+                <span className="text-xl"><GiftIcon def={g} px={28} /></span>
                 <span className="text-sm text-white font-medium flex-1 truncate">{g.name}</span>
                 <span className="text-[11px] text-slate-400">{i.supply > 0 ? "продано " + i.sold + " из " + i.supply : "продано " + i.sold + " · без лимита"}</span>
               </div>
@@ -8708,18 +8797,18 @@ function EconPanel({ accent, enabled, onLoad, onSet }) {
         })}
       </div>
       <p className="text-xs text-slate-500 uppercase tracking-wide mt-5 mb-2">Улучшение NFT (⭐)</p>
-      <p className="text-[11px] text-slate-500 mb-3">Если «снижение в минуту» больше 0, цена улучшения для каждого купленного оригинала падает равномерно каждую минуту от стартовой до минимальной (отсчёт с момента покупки), а на кнопке виден таймер. 0 — цена фиксированная.</p>
+      <p className="text-[11px] text-slate-500 mb-3">Цена улучшения падает каждый ЧАС с момента покупки: от «Первая цена» до «Последняя цена» за указанное время (сначала быстро, потом всё медленнее). Сервер сам считает, сколько убавлять каждый час. На кнопке «Улучшить» виден таймер до следующего снижения.</p>
       <div className="space-y-2">
         {[["trophy", "🏆 Кубок", 25], ...NFT_COLL_IDS.map((id) => [id, NFT_COLLS[id].def.icon + " " + NFT_COLLS[id].def.name, NFT_COLLS[id].upgrade])].map(([id, label, def]) => {
-          const st = Number.isFinite(econ.upgrade[id]) ? econ.upgrade[id] : def, mn = Number.isFinite(econ.upgradeMin && econ.upgradeMin[id]) ? econ.upgradeMin[id] : st, dc = (econ.upgradeDecay && econ.upgradeDecay[id]) || 0;
-          const hrs = dc > 0 && st > mn ? Math.round(((st - mn) / dc) / 60 * 10) / 10 : 0;
+          const st = Number.isFinite(econ.upgrade[id]) ? econ.upgrade[id] : def, mn = Number.isFinite(econ.upgradeMin && econ.upgradeMin[id]) ? econ.upgradeMin[id] : st, hrs = (econ.upgradeHours && econ.upgradeHours[id]) || 48;
+          const tb = (econ.upgradeTable && econ.upgradeTable[id]) || [];
           return (
             <div key={id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-3">
-              <p className="text-sm text-white font-medium mb-2">{label}{hrs ? <span className="text-[11px] text-slate-400 font-normal"> · дойдёт до минимума за {hrs} ч</span> : null}</p>
+              <p className="text-sm text-white font-medium mb-2">{label}<span className="text-[11px] text-slate-400 font-normal"> · {hrs} ч{tb.length > 3 ? " · 1-й час ⭐ " + tb[1] + ", 2-й ⭐ " + tb[2] : ""}</span></p>
               <div className="flex gap-2 items-end">
-                <label className="flex-1"><span className="text-[10px] text-slate-500">Старт ⭐ ({st})</span><input inputMode="numeric" defaultValue={String(st)} onChange={(e) => setD("up_" + id, "cost", e.target.value)} className={inp} /></label>
-                <label className="flex-1"><span className="text-[10px] text-slate-500">Минимум ⭐ ({mn})</span><input inputMode="numeric" defaultValue={String(mn)} onChange={(e) => setD("up_" + id, "min", e.target.value)} className={inp} /></label>
-                <label className="flex-1"><span className="text-[10px] text-slate-500">−⭐/мин ({Math.round(dc * 10000) / 10000})</span><input inputMode="decimal" defaultValue={String(Math.round(dc * 10000) / 10000)} onChange={(e) => setDec(id, e.target.value)} className={inp} /></label>
+                <label className="flex-1"><span className="text-[10px] text-slate-500">Первая цена ⭐ ({st})</span><input inputMode="numeric" defaultValue={String(st)} onChange={(e) => setD("up_" + id, "cost", e.target.value)} className={inp} /></label>
+                <label className="flex-1"><span className="text-[10px] text-slate-500">Последняя ⭐ ({mn})</span><input inputMode="numeric" defaultValue={String(mn)} onChange={(e) => setD("up_" + id, "min", e.target.value)} className={inp} /></label>
+                <label className="flex-1"><span className="text-[10px] text-slate-500">Время, ч ({hrs})</span><input inputMode="numeric" defaultValue={String(hrs)} onChange={(e) => setHrs(id, e.target.value)} className={inp} /></label>
               </div>
               <button disabled={busy} onClick={() => saveUp(id)} className="mt-2 w-full py-2 rounded-lg text-xs font-semibold text-white disabled:opacity-40" style={{ background: accentGradient(accent, 90) }}>Сохранить</button>
             </div>
@@ -9274,7 +9363,7 @@ function AdminPanelScreen({ onCloudPush, onCloudPull, onEconLoad, onEconSet, bad
                     className={"aspect-square rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-colors " +
                       (grantGiftId === g.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40 hover:bg-slate-800")}
                   >
-                    <span className="text-2xl">{g.icon}</span>
+                    <span className="text-2xl"><GiftIcon def={g} px={32} /></span>
                     <span className="text-[9px] text-slate-500">⭐{g.price}</span>
                   </button>
                 ))}
@@ -9643,7 +9732,7 @@ function App() {
     }
   }
   saveRef.current = writeSave;
-  useEffect(() => { writeSave(); }, [screen, phone, countryCode, accentIdx, powerSaving, fontId, chats, folderOrder, hiddenFolders, messages,
+  useEffect(() => { const tm = setTimeout(() => { if (saveRef.current) saveRef.current(); }, 400); return () => clearTimeout(tm); }, [screen, phone, countryCode, accentIdx, powerSaving, fontId, chats, folderOrder, hiddenFolders, messages,
       profile, notifications, privacy, dataStorage, badgesByChat, customBadges, starsBalance, starsHistory,
       receivedGifts, lastBonusDate, passcode, languageId, appIconId, avatarHeaderBg, scheduledMessages, giftSold, pinnedGiftIds, wornNftId, ratingOverride, ratingShow, isAdmin, netSession, gramBalance, walletDesign, walletEmojis]);
   // Flush right when the tab is hidden/closed so nothing is lost even if the last change was a split second ago.
@@ -9660,6 +9749,38 @@ function App() {
     };
   }, []);
 
+  // ---- Server wallet: ⭐ Stars and GRAM live ONLY on the server. What this app shows is a copy that the server overwrites; editing it in the browser changes nothing real. ----
+  const netMode = !!(serverUrl && netSession && netSession.token);
+  const netModeRef = useRef(false); netModeRef.current = netMode;
+  const walletOkRef = useRef(false);
+  function applyWallet(w) { if (w && typeof w.stars === "number") { setStarsBalance(w.stars); if (typeof w.gram === "number") setGramBalance(w.gram); } }
+  async function syncWallet() {
+    if (!netModeRef.current) return;
+    try {
+      let r = await netApi(serverUrl, "/api/wallet", { token: netSession.token });
+      if (!r || !r.wallet) return;
+      if (!r.wallet.init) {   // first time after the update: the old local balance and gifts are handed to the server ONCE
+        const mine = receivedGifts.me || [];
+        const fixed = mine.map((e) => (e.gift && !e.gift.uid ? { ...e, gift: { ...e.gift, uid: Date.now() + "-" + Math.floor(Math.random() * 1e6) } } : e));
+        if (fixed.some((e, i) => e !== mine[i])) setReceivedGifts((prev) => ({ ...prev, me: fixed }));
+        r = await netApi(serverUrl, "/api/wallet", { token: netSession.token, init: { stars: starsBalance, gram: gramBalance, items: fixed.map((e) => e.gift).filter((g) => g && g.uid).slice(0, 250) } });
+        if (!r || !r.wallet) return;
+      }
+      if (r.wallet.init) walletOkRef.current = true;
+      applyWallet(r.wallet);
+    } catch (e) {}
+  }
+  const syncWalletRef = useRef(null); syncWalletRef.current = syncWallet;
+  useEffect(() => {
+    if (!netMode) { walletOkRef.current = false; return; }
+    walletOkRef.current = false;
+    syncWalletRef.current();
+    const tick = () => { if (document.visibilityState !== "hidden") syncWalletRef.current(); };
+    const iv = setInterval(tick, 45000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", tick); };
+  }, [netMode, netSession && netSession.token]);
+
   // Daily stars: a new day starts every day at 12:00 Moscow time. For logged-in users the SERVER decides (phone clock is ignored);
   // days in a row give 50/100/125/195/225/275/350 and a missed day resets to day 1.
   const DAILY_STARS = [50, 100, 125, 195, 225, 275, 350];
@@ -9671,6 +9792,7 @@ function App() {
         const r = await netApi(serverUrl, "/api/daily", { token, claim: true });
         if (r && r.ok) {
           setDailyInfo({ ...r, got: Date.now() });
+          if (r.wallet) applyWallet(r.wallet);
           if (r.claimed) { logStars("Ежедневная награда — день " + r.streak, r.amount); showToast("🎁 Ежедневная награда: день " + r.streak + " — +" + r.amount + " ⭐"); }
         }
       } catch (e) {}
@@ -9887,13 +10009,13 @@ function App() {
       creditedRef.current.add(m.id);
       let g = null; try { g = JSON.parse(m.content); } catch (e) {}
       if (!g) return;
+      if (g.kind === "stars" || g.kind === "gram") syncWalletRef.current && syncWalletRef.current();   // the server already changed the balance
       if (g.kind === "stars") {
         const d = Number(g.amount) || 0;
         if (d > 0) { logStars(g.label || "Выдано администратором", d); showToast(g.note || ("⭐ Вам выдали " + d + " Stars")); }
         else if (d < 0) { const take = Math.min(starsBalance, -d); if (take > 0) logStars("Списано администратором", -take); showToast("⭐ Администратор забрал " + take + " Stars"); }
       } else if (g.kind === "gram") {
         const d = Number(g.amount) || 0;
-        setGramBalance((b) => Math.max(0, Math.round((b + d) * 100) / 100));
         showToast(d > 0 ? (g.note || ("💎 Вам выдали " + formatGramShort(d) + " GRAM")) : "💎 Администратор забрал " + formatGramShort(-d) + " GRAM");
       } else if (g.kind === "gift" && g.gift && giftAllowed(g.gift)) {
         const gf = normalizeGift(g.gift); gf.fromName = g.fromName || "NovaGram";
@@ -9917,7 +10039,7 @@ function App() {
       const already = creditedRef.current.has(m.id) || (messages[cid] || []).some((x) => x.netId === m.id);
       if (!already && amount > 0) {
         creditedRef.current.add(m.id);
-        setGramBalance((b) => Math.round((b + amount) * 100) / 100);
+        syncWalletRef.current && syncWalletRef.current();   // the server already added it
       }
     }
     let giftObj = null;
@@ -10101,16 +10223,16 @@ function App() {
     if (!chat || !chat.remoteId || !serverUrl || !netSession) { showToast("Нет подключения к серверу"); return; }
     const amt = Math.round(Number(amount) * 100) / 100;
     if (!(amt > 0) || amt > gramBalance) { showToast("Недостаточно GRAM"); return; }
-    setGramBalance((b) => Math.round((b - amt) * 100) / 100);
     netApi(serverUrl, "/api/send", { token: netSession.token, to: chat.remoteId, type: "gram", content: String(amt) })
       .then((r) => {
-        if (r.error) { setGramBalance((b) => Math.round((b + amt) * 100) / 100); showToast(r.error); return; }
+        if (r.wallet) applyWallet(r.wallet);
+        if (r.error) { showToast(r.error); return; }
         const text = "Вы отправили " + formatGramShort(amt) + " GRAM";
         setMessages((prev) => ({ ...prev, [chat.id]: [...(prev[chat.id] || []), { id: Date.now(), mine: true, type: "event", content: text, time: nowLabel(), status: r.delivered ? "delivered" : "sent" }] }));
         setChats((prev) => prev.map((c) => (c.id === chat.id ? { ...c, message: text, time: nowLabel() } : c)));
         showToast("Отправлено " + formatGramShort(amt) + " GRAM");
       })
-      .catch(() => { setGramBalance((b) => Math.round((b + amt) * 100) / 100); showToast("Нет связи с сервером"); });
+      .catch(() => { showToast("Нет связи с сервером"); });
   }
 
   async function handleStartNetChat(q) {
@@ -10345,8 +10467,9 @@ function App() {
   }
 
   // Every ⭐ Stars balance change goes through here so the transaction history stays accurate.
+  // With the server connected the balance is NOT changed here: the server changes it and sends the new value (applyWallet); this only writes the history.
   function logStars(label, amount) {
-    setStarsBalance((b) => b + amount);
+    if (!netModeRef.current) setStarsBalance((b) => b + amount);
     if (amount < 0) setStarsSpent((n) => n + Math.abs(amount));
     setStarsHistory((prev) => [{ id: Date.now() + Math.random(), label, amount, time: nowLabel() }, ...prev].slice(0, 200));
   }
@@ -10364,20 +10487,39 @@ function App() {
     }));
   }
 
-  function handleUpgradeGift(entryId) {
+  async function handleUpgradeGift(entryId) {
     const entry = (receivedGifts.me || []).find((e) => e.id === entryId);
     if (!entry || !entry.gift || entry.gift.variant !== "original") return;
     const cid = isCollNft(entry.gift.id) ? entry.gift.id : "trophy";
-    const cost = upgradeInfo(entry.gift).cost;
+    const old = entry.gift;
+    if (netModeRef.current) {   // the server takes the price (by its clock), rolls the model and gives the result back
+      const cost = upgradeInfo(old).cost;
+      if (starsBalance < cost) { showToast("Недостаточно ⭐ Stars — улучшение стоит " + cost + ", у вас " + starsBalance); return; }
+      let r;
+      try { r = await netApi(serverUrl, "/api/nft/upgrade", { token: netSession.token, uid: old.uid }); } catch (e) { showToast("Нет связи с сервером"); return; }
+      if (r && r.wallet) applyWallet(r.wallet);
+      if (!r || r.error || !r.gift) { showToast((r && r.error) || "Не удалось улучшить"); return; }
+      logStars("Улучшение подарка «" + nftColl(cid).def.name + "»", -r.cost);
+      const res = normalizeGift({ ...r.gift, comment: old.comment || "", anonymous: !!old.anonymous, date: old.date || r.gift.date });
+      setReceivedGifts((prev) => ({ ...prev, me: (prev.me || []).map((e) => (e.id === entryId ? { ...e, gift: res } : e)) }));
+      setUpgradeShow(res);
+      return;
+    }
+    const cost = upgradeInfo(old).cost;
     if (starsBalance < cost) { showToast("Недостаточно ⭐ Stars — улучшение стоит " + cost + ", у вас " + starsBalance); return; }
     logStars("Улучшение подарка «" + nftColl(cid).def.name + "»", -cost);
-    const old = entry.gift;
     const res = mintNft(cid, rollNftModel(cid), old.num || 1, { fromName: old.fromName, origin: old.origin });
     res.comment = old.comment || ""; res.anonymous = !!old.anonymous; res.date = old.date || res.date;
     setReceivedGifts((prev) => ({ ...prev, me: (prev.me || []).map((e) => (e.id === entryId ? { ...e, gift: res } : e)) }));
     setUpgradeShow(res);
   }
   GiftActions.upgrade = handleUpgradeGift;
+  CraftNet.fn = netMode ? async (filled) => {
+    const r = await netApi(serverUrl, "/api/nft/craft", { token: netSession.token, uids: filled.map((e) => e.gift.uid) });
+    if (r && r.wallet) applyWallet(r.wallet);
+    if (!r || r.error) { showToast((r && r.error) || "Не удалось изготовить"); return null; }
+    return r;
+  } : null;
   NetCheck.fn = (serverUrl && netSession) ? async (name) => { try { const x = await fetch(serverUrl + "/api/username?token=" + encodeURIComponent(netSession.token) + "&name=" + encodeURIComponent(name)).then((y) => y.json()); return x && typeof x.free === "boolean" ? x.free : null; } catch (e) { return null; } } : null;
 
   function removeMyGift(entryId) {
@@ -10385,9 +10527,18 @@ function App() {
     setPinnedGiftIds((prev) => prev.filter((x) => x !== entryId));
     setWornNftId((w) => (w === entryId ? null : w));
   }
-  function handleExchangeGift(entryId) {
+  async function handleExchangeGift(entryId) {
     const e = (receivedGifts.me || []).find((x) => x.id === entryId);
     if (!e || !e.gift || e.gift.crafted) return;
+    if (netModeRef.current) {
+      let r;
+      try { r = await netApi(serverUrl, "/api/nft/exchange", { token: netSession.token, uid: e.gift.uid }); } catch (err) { showToast("Нет связи с сервером"); return; }
+      if (!r || r.error) { showToast((r && r.error) || "Не удалось обменять"); return; }
+      applyWallet(r.wallet); removeMyGift(entryId);
+      logStars("Обмен подарка «" + e.gift.name + "» (−15%)", r.value);
+      showToast("⭐ +" + r.value + " за подарок «" + e.gift.name + "»");
+      return;
+    }
     const v = exchangeValue(e.gift);
     if (v <= 0) return;
     removeMyGift(entryId);
@@ -10401,6 +10552,7 @@ function App() {
     if (starsBalance < NFT_TRANSFER_FEE) { showToast("Не хватает ⭐ — комиссия за передачу " + NFT_TRANSFER_FEE); return; }
     try {
       const r = await netApi(serverUrl, "/api/transfer", { token: netSession.token, to: who.remoteId, gift: JSON.stringify(e.gift) });
+      if (r && r.wallet) applyWallet(r.wallet);
       if (r && r.error) { showToast(r.error); return; }
       removeMyGift(entryId);
       logStars("Передача NFT «" + e.gift.name + " #" + e.gift.num + "»", -NFT_TRANSFER_FEE);
@@ -10429,9 +10581,9 @@ function App() {
     if (have < item.price) { showToast("Не хватает " + (item.cur === "stars" ? "⭐" : "GRAM")); return; }
     try {
       const r = await netApi(serverUrl, "/api/market/buy", { token: netSession.token, id: item.id });
+      if (r && r.wallet) applyWallet(r.wallet);
       if (r && r.error) { showToast(r.error); return; }
       if (item.cur === "stars") logStars("Покупка NFT «" + item.gift.name + " #" + item.gift.num + "»", -item.price);
-      else setGramBalance((b) => Math.max(0, Math.round((b - item.price) * 100) / 100));
       showToast("Покупка выполнена, NFT скоро появится в профиле");
     } catch (err) { showToast("Нет связи с сервером"); }
   }
@@ -10543,6 +10695,7 @@ function App() {
     let r;
     try { r = await netApi(serverUrl, "/api/dog/buy", { token: netSession.token, id: gift.id, name: gift.name, icon: gift.icon, bg: gift.bg || "", to: (targetChat && targetChat.remoteId) || "", comment: opts && opts.comment, anonymous: !!(opts && opts.anonymous) }); }
     catch (e) { showToast("Нет связи с сервером"); return; }
+    if (r && r.wallet) applyWallet(r.wallet);
     if (!r || r.error || !r.gift) { showToast((r && r.error) || "Не удалось купить"); return; }
     const inst = normalizeGift({ ...r.gift, fromName: "Вы" });
     const paid = r.price || price;
@@ -10570,15 +10723,23 @@ function App() {
       showToast("Недостаточно ⭐ Stars — нужно " + price + ", у вас " + starsBalance);
       return;
     }
-    const inst = mintGiftInstance({ ...gift, price }, total + 1, { comment: opts && opts.comment, anonymous: opts && opts.anonymous, fromName: "Вы" });
+    let inst = mintGiftInstance({ ...gift, price }, total + 1, { comment: opts && opts.comment, anonymous: opts && opts.anonymous, fromName: "Вы" });
     const targetChat = chats.find((c) => c.id === cid);
     let delivered = false;
     if (targetChat && targetChat.remoteId) {
       if (!serverUrl || !netSession) { showToast("Нет подключения к серверу"); return; }
       try {
         const r = await netApi(serverUrl, "/api/send", { token: netSession.token, to: targetChat.remoteId, type: "gift", content: JSON.stringify({ ...inst, fromName: profile.name || "Пользователь" }) });
+        if (r.wallet) applyWallet(r.wallet);
         if (r.error) { showToast(r.error); return; }
         delivered = !!r.delivered;
+      } catch (e) { showToast("Нет связи с сервером"); return; }
+    } else if (netModeRef.current) {   // a chat that is not a real user (saved messages, bots): paid and numbered by the server too
+      try {
+        const r = await netApi(serverUrl, "/api/wallet/spend", { token: netSession.token, reason: "gift", id: gift.id, name: gift.name, icon: gift.icon, bg: gift.bg || "", comment: (opts && opts.comment) || "", anonymous: !!(opts && opts.anonymous) });
+        if (r && r.wallet) applyWallet(r.wallet);
+        if (!r || r.error || !r.gift) { showToast((r && r.error) || "Не удалось купить"); return; }
+        inst = { ...inst, uid: r.gift.uid, price: r.gift.price };
       } catch (e) { showToast("Нет связи с сервером"); return; }
     }
     setGiftSold((prev) => ({ ...prev, [gift.id]: (prev[gift.id] || 0) + 1 }));
@@ -10591,11 +10752,18 @@ function App() {
     if (screen !== "chat" || activeChatId !== cid) { setActiveChatId(cid); setScreen("chat"); }   // jump straight into the chat with the gift
   }
 
-  function handleTransferStars(chatId, amount) {
+  async function handleTransferStars(chatId, amount) {
     if (!chatId || !amount) return;
     if (starsBalance < amount) {
       showToast("Недостаточно ⭐ Stars — нужно " + amount + ", у вас " + starsBalance);
       return;
+    }
+    if (netModeRef.current) {
+      const ch = chats.find((c) => String(c.id) === String(chatId));
+      let r;
+      try { r = await netApi(serverUrl, "/api/wallet/spend", { token: netSession.token, reason: "transfer", amount, to: (ch && ch.remoteId) || "" }); } catch (e) { showToast("Нет связи с сервером"); return; }
+      if (r && r.wallet) applyWallet(r.wallet);
+      if (!r || r.error) { showToast((r && r.error) || "Не удалось перевести"); return; }
     }
     const newMsg = { id: Date.now(), mine: true, type: "starsTransfer", amount, time: nowLabel() };
     setMessages((prev) => ({ ...prev, [chatId]: [...(prev[chatId] || []), newMsg] }));
@@ -10637,6 +10805,8 @@ function App() {
 
   // Admin "cheat" tools: instantly grant Stars to your own balance, or a gift to any chat, for free.
   function handleGrantStars(amount) {
+    if (netModeRef.current && netSession && netSession.isOwner) { handleGrantRemote(netSession.id, { kind: "stars", amount }, amount > 0 ? "⭐ +" + amount + " Stars выдано" : "⭐ " + amount + " Stars забрано"); return; }
+    if (netModeRef.current) { showToast("Это может только владелец"); return; }
     if (amount < 0) {
       const take = Math.min(starsBalance, -amount);
       if (take <= 0) { showToast("На балансе уже 0 звёзд"); return; }
@@ -10701,7 +10871,7 @@ function App() {
 
   // Spends the fictional ⭐ Stars balance to grant the "starVerified" badge —
   // works for any badgesByChat key, "me" (own profile) included.
-  function handleBuyVerification(targetKey) {
+  async function handleBuyVerification(targetKey) {
     showToast("Верификацию выдаёт только администрация NovaGram");
     return;
     const current = badgesByChat[targetKey] || { verified: false, badgeIds: [], customBadgeIds: [] };
@@ -10712,6 +10882,12 @@ function App() {
     if (starsBalance < 100) {
       showToast("Недостаточно ⭐ Stars — нужно 100, у вас " + starsBalance);
       return;
+    }
+    if (netModeRef.current) {
+      let r;
+      try { r = await netApi(serverUrl, "/api/wallet/spend", { token: netSession.token, reason: "verify" }); } catch (e) { showToast("Нет связи с сервером"); return; }
+      if (r && r.wallet) applyWallet(r.wallet);
+      if (!r || r.error) { showToast((r && r.error) || "Не удалось"); return; }
     }
     logStars("Верификация — " + chatNameFor(targetKey), -100);
     setBadgesByChat((prev) => ({
@@ -10966,7 +11142,7 @@ function App() {
           onOpenGifts={() => setScreen("gifts")}
           pinnedGiftIds={pinnedGiftIds}
           gramBalance={gramBalance} walletDesign={walletDesign} onWalletDesign={setWalletDesign} walletEmojis={walletEmojis} onWalletEmojis={setWalletEmojis}
-          onGramGrant={(n) => { setGramBalance((b) => Math.max(0, Math.round((b + n) * 100) / 100)); showToast((n > 0 ? "+" : "") + n + " GRAM"); }}
+          onGramGrant={(n) => { if (netModeRef.current) { if (netSession && netSession.isOwner) handleGrantRemote(netSession.id, { kind: "gram", amount: n }, (n > 0 ? "+" : "") + n + " GRAM"); else showToast("Это может только владелец"); return; } setGramBalance((b) => Math.max(0, Math.round((b + n) * 100) / 100)); showToast((n > 0 ? "+" : "") + n + " GRAM"); }}
           onChangeExtras={(list) => setProfile((pr) => ({ ...pr, extraUsernames: list }))}
           onTogglePin={handleTogglePin}
           wornGift={wornGift} wornNftId={wornNftId} onToggleWear={handleToggleWear} ratingPoints={ratingPoints} ratingRows={ratingRows} onSetRating={handleSetRating} ratingShow={ratingShow}

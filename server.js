@@ -318,11 +318,53 @@ function body(req, max) {
     req.on("end", () => { try { resolve(JSON.parse(data || "{}")); } catch (e) { resolve({}); } });
   });
 }
-function push(number, event, payload) {
-  const set = clients.get(number); if (!set) return false;
-  for (const res of set) res.write("event: " + event + "\ndata: " + JSON.stringify(payload) + "\n\n");
-  return set.size > 0;
+// ---- Web Push (no payload): when a message arrives and the person has no open connection, the browser gets an empty "wake-up" push and shows "Новое сообщение" (no message text ever leaves the server).
+const https = require("https");
+const b64u = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function vapidKeys() {
+  if (!db.vapid || !db.vapid.pub || !db.vapid.priv) {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const j = publicKey.export({ format: "jwk" });
+    db.vapid = { pub: b64u(Buffer.concat([Buffer.from([4]), Buffer.from(j.x, "base64"), Buffer.from(j.y, "base64")])), priv: privateKey.export({ type: "pkcs8", format: "der" }).toString("base64") };
+    save();
+  }
+  return db.vapid;
 }
+function vapidHeader(endpoint) {
+  const k = vapidKeys(); const aud = new URL(endpoint).origin;
+  const head = b64u(JSON.stringify({ typ: "JWT", alg: "ES256" }));
+  const claims = b64u(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: "mailto:admin@novagram.local" }));
+  const key = crypto.createPrivateKey({ key: Buffer.from(k.priv, "base64"), format: "der", type: "pkcs8" });
+  const sig = crypto.sign("sha256", Buffer.from(head + "." + claims), { key, dsaEncoding: "ieee-p1363" });
+  return "vapid t=" + head + "." + claims + "." + b64u(sig) + ", k=" + k.pub;
+}
+const pushLast = new Map();
+function webPushNotify(uid) {
+  const subs = db.push && db.push[uid]; if (!subs || !subs.length) return;
+  const now = Date.now(); if (now - (pushLast.get(uid) || 0) < 4000) return; pushLast.set(uid, now);
+  for (const sub of subs.slice()) {
+    try {
+      const u = new URL(sub.endpoint);
+      const lib = u.protocol === "https:" ? https : (u.hostname === "127.0.0.1" ? http : null); if (!lib) continue;
+      const r = lib.request({ method: "POST", hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search, headers: { Authorization: vapidHeader(sub.endpoint), TTL: "86400", Urgency: "high", "Content-Length": "0" }, timeout: 8000 }, (resp) => {
+        resp.resume();
+        if (resp.statusCode === 404 || resp.statusCode === 410) { db.push[uid] = (db.push[uid] || []).filter((x) => x.endpoint !== sub.endpoint); save(); }
+      });
+      r.on("error", () => {}); r.on("timeout", () => r.destroy()); r.end();
+    } catch (e) {}
+  }
+}
+function push(number, event, payload) {
+  const set = clients.get(number);
+  const delivered = !!set && set.size > 0;
+  if (set) for (const res of set) res.write("event: " + event + "\ndata: " + JSON.stringify(payload) + "\n\n");
+  if (event === "message") webPushNotify(number);   // the service worker itself stays silent when the app is open on screen
+  return delivered;
+}
+const SW_JS = `self.addEventListener("install",()=>self.skipWaiting());
+self.addEventListener("activate",(e)=>e.waitUntil(self.clients.claim()));
+self.addEventListener("push",(e)=>{e.waitUntil(self.clients.matchAll({type:"window",includeUncontrolled:true}).then((l)=>{if(l.some((c)=>c.visibilityState==="visible"))return;return self.registration.showNotification("NovaGram",{body:"Новое сообщение",tag:"novagram-msg",renotify:true});}));});
+self.addEventListener("notificationclick",(e)=>{e.notification.close();e.waitUntil(self.clients.matchAll({type:"window",includeUncontrolled:true}).then((l)=>{for(const c of l){if("focus" in c)return c.focus();}return self.clients.openWindow("/");}));});`;
 const cleanName = (s, max) => String(s || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, max);
 const cleanUsername = (s) => String(s || "").replace(/^@/, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 32);
 // A name is taken when it is somebody else's main @username OR one of their extra usernames - always compared in lower case.
@@ -369,6 +411,8 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { res.writeHead(404); return res.end(); }
     }
     if (url.pathname === "/api/health") return send(res, 200, { ok: true, app: "novagram" });
+    if (url.pathname === "/sw.js") { res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache", "Service-Worker-Allowed": "/" }); return res.end(SW_JS); }
+    if (url.pathname === "/api/push/key") return send(res, 200, { key: vapidKeys().pub });
     if (url.pathname === "/admin") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(ADMIN_PAGE); }
     if (url.pathname === "/" || url.pathname === "/index.html") {
       try { const h = fs.readFileSync(CLIENT_FILE); res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" }); return res.end(h); }
@@ -595,16 +639,27 @@ const server = http.createServer(async (req, res) => {
         save(); push(t, "profile", { me: pub(target) });
         return send(res, 200, { ok: true, extras: target.extras });
       }
-      let payload = null;
+      let payload = null, multi = null;
       if (kind === "stars" || kind === "gram") { const d = Math.round(Number(b.amount) || 0); if (!d || Math.abs(d) > 1e9) return send(res, 400, { error: "Неверная сумма" }); payload = { kind, amount: d }; if (kind === "stars") giveStars(target, d); else giveGram(target, d); }   // the server changes the balance itself
-      else if (kind === "gift") { const g = cleanGift(JSON.stringify(b.gift || {})); if (!g) return send(res, 400, { error: "Неверный подарок" }); g.uid = mintUid(); if (g.crafted && (!g.variant || g.variant === "original")) g.acq = Date.now(); payload = { kind, gift: g }; showAdd(target, g); regItem(t, g); }
+      else if (kind === "gift") {   // owner can hand out ANY gift / NFT, several copies at once (count 1..100; numbered ones count up from the given number)
+        const g0 = cleanGift(JSON.stringify(b.gift || {})); if (!g0) return send(res, 400, { error: "Неверный подарок" });
+        if (g0.crafted && !validNft(g0)) return send(res, 400, { error: "Неверный NFT" });
+        const cnt = Math.max(1, Math.min(100, Math.floor(Number(b.count) || 1)));
+        multi = [];
+        for (let i = 0; i < cnt; i++) { const g = Object.assign({}, g0); if (i > 0 && g.num) g.num = g0.num + i; g.uid = mintUid(); if (g.crafted && (!g.variant || g.variant === "original")) g.acq = Date.now(); showAdd(target, g); regItem(t, g); multi.push({ kind, gift: g }); }
+        payload = multi[0];
+      }
       else if (kind === "gift_take") { payload = { kind, giftId: str(b.giftId, 24), nft: !!b.nft, variant: str(b.variant, 24) }; if (!payload.giftId) return send(res, 400, { error: "Неверный подарок" }); showDel(target, payload.giftId, payload.nft, payload.variant, 0); for (const k of Object.keys(db.items)) { const it = db.items[k]; if (it.o === t && it.g.id === payload.giftId && !!it.g.crafted === payload.nft && (!payload.variant || it.g.variant === payload.variant)) { delete db.items[k]; break; } } }
       else return send(res, 400, { error: "Неизвестное действие" });
-      const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to: t, type: "grant", content: JSON.stringify(payload), ts: Date.now() };
-      (db.inbox[t] = db.inbox[t] || []).push(m);
-      if (db.inbox[t].length > 500) db.inbox[t].shift();
+      let delivered = false;
+      for (const pl of (multi || [payload])) {
+        const m = { id: Date.now().toString(36) + crypto.randomBytes(4).toString("hex"), from: pubLite(me), to: t, type: "grant", content: JSON.stringify(pl), ts: Date.now() };
+        (db.inbox[t] = db.inbox[t] || []).push(m);
+        if (db.inbox[t].length > 500) db.inbox[t].shift();
+        delivered = push(t, "message", m);
+      }
       save();
-      return send(res, 200, { ok: true, delivered: push(t, "message", m) });
+      return send(res, 200, { ok: true, delivered, count: (multi || [payload]).length });
     }
 
     if (url.pathname === "/api/grant_all") {   // owner only: give (or take) stars / GRAM to EVERY account at once
@@ -886,6 +941,18 @@ const server = http.createServer(async (req, res) => {
       const code = String(crypto.randomInt(0, 100000000)).padStart(8, "0");
       linkCodes.set(me.id, { h: sha(code), exp: Date.now() + 300000, tries: 0 });
       return send(res, 200, { code, expiresIn: 300 });
+    }
+    if (url.pathname === "/api/push/sub") {
+      const ep = String(b.endpoint || "");
+      if (!/^https:\/\/[^\s]{10,600}$/.test(ep) && !/^http:\/\/127\.0\.0\.1[:/]/.test(ep)) return send(res, 400, { error: "Неверная подписка" });
+      db.push = db.push || {}; const list = (db.push[me.id] || []).filter((x) => x.endpoint !== ep);
+      list.push({ endpoint: ep, ts: Date.now() }); db.push[me.id] = list.slice(-5); save();
+      return send(res, 200, { ok: true });
+    }
+    if (url.pathname === "/api/push/unsub") {
+      const ep = String(b.endpoint || ""); db.push = db.push || {};
+      db.push[me.id] = (db.push[me.id] || []).filter((x) => x.endpoint !== ep); save();
+      return send(res, 200, { ok: true });
     }
     if (url.pathname === "/api/devices") {
       const cur = tokenSid(b.token);

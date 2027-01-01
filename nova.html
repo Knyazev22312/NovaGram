@@ -1658,8 +1658,17 @@ const NFT_CACHE = {};
 // Models whose own animation file is not on the host yet show the collection's Original, tinted per model so different models still look different.
 const MODEL_FALLBACK = {};
 function modelTint(variant) { return MODEL_FALLBACK[variant] ? "hue-rotate(" + (giftHash(variant) % 300 + 30) + "deg) saturate(1.15)" : undefined; }
+// Some animation files contain shape layers without a "shapes" list - lottie-web crashes on those ("Cannot read properties of undefined"), so the layer stays invisible. Add the missing lists.
+function fixLottie(d) {
+  try {
+    const fixL = (ls) => { (ls || []).forEach((l) => { if (l && l.ty === 4 && !l.shapes) l.shapes = []; if (l && l.ty === 4 && l.shapes) fixS(l.shapes); }); };
+    const fixS = (its) => { its.forEach((s) => { if (s && s.ty === "gr") { if (!s.it) s.it = []; else fixS(s.it); } }); };
+    fixL(d.layers); (d.assets || []).forEach((a) => fixL(a.layers));
+  } catch (e) {}
+  return d;
+}
 function loadNftData(variant) {
-  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^(gift_|dog_|bowl_|horse_|lamp_)/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); }).catch((e) => { if (EMBED_ANIMS[variant]) return embeddedAnim(variant); const mm = /^(dog|bowl|horse|lamp)_(?!original$)/.exec(variant); if (mm) { MODEL_FALLBACK[variant] = true; return loadNftData(mm[1] + "_original"); } throw e; });   // a model without its own file yet shows the collection's plain Original animation
+  if (!NFT_CACHE[variant]) NFT_CACHE[variant] = fetch(animBase() + (variant === "angel" ? "/anims/angel.json" : /^(gift_|dog_|bowl_|horse_|lamp_)/.test(variant) ? "/anims/" + variant + ".json" : "/anims/trophy_" + variant + ".json")).then((r) => { if (!r.ok) throw new Error("nft"); return r.json(); }).then(fixLottie).catch((e) => { if (EMBED_ANIMS[variant]) return embeddedAnim(variant); const mm = /^(dog|bowl|horse|lamp)_(?!original$)/.exec(variant); if (mm) { MODEL_FALLBACK[variant] = true; return loadNftData(mm[1] + "_original"); } throw e; });   // a model without its own file yet shows the collection's plain Original animation
   return NFT_CACHE[variant];
 }
 // Small cards show a single still frame. Instead of one live Lottie (svg DOM tree) per card we render each (variant, frame) ONCE
@@ -1745,10 +1754,20 @@ function NftAnimLive({ variant, style, fallback, animated, still }) {
     loadNftData(variant).then((data) => {
       if (dead || !ref.current) return;
       setTint(modelTint(variant));
-      anim = window.lottie.loadAnimation({ container: ref.current, renderer: "svg", loop: true, autoplay: !!animated, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: { preserveAspectRatio: "xMidYMid meet" } });
+      // svg first (keeps glows / masks); if this particular file crashes the svg renderer, try canvas, then the plain collection Original - never leave an empty / invisible NFT
+      let firstErr = null;
+      for (const rend of ["svg", "canvas"]) {
+        try { ref.current.innerHTML = ""; anim = window.lottie.loadAnimation({ container: ref.current, renderer: rend, loop: true, autoplay: !!animated, animationData: JSON.parse(JSON.stringify(data)), rendererSettings: { preserveAspectRatio: "xMidYMid meet" } }); if (ref.current.firstChild) break; try { anim.destroy(); } catch (e2) {} anim = null; firstErr = firstErr || new Error(rend + " empty"); }
+        catch (e) { firstErr = firstErr || e; try { anim && anim.destroy(); } catch (e2) {} anim = null; }
+      }
+      if (!anim) {
+        const mm = /^(dog|bowl|horse|lamp)_(?!original$)/.exec(variant);
+        if (mm) { const ov = mm[1] + "_original"; MODEL_FALLBACK[variant] = true; NFT_CACHE[variant] = loadNftData(ov); NFT_CACHE[variant].then((d2) => { if (dead || !ref.current) return; setTint(modelTint(variant)); ref.current.innerHTML = ""; try { anim = window.lottie.loadAnimation({ container: ref.current, renderer: "svg", loop: true, autoplay: !!animated, animationData: JSON.parse(JSON.stringify(d2)), rendererSettings: { preserveAspectRatio: "xMidYMid meet" } }); if (!animated) anim.goToAndStop(Math.floor((anim.totalFrames || 60) * (still || 0.35)), true); } catch (e3) { setFailed(String((firstErr && firstErr.message) || "err").slice(0, 90)); } }); return; }
+        throw firstErr || new Error("render");
+      }
       try { anim.setSubframe(false); } catch (e) {}
       if (!animated) { try { anim.goToAndStop(Math.floor((anim.totalFrames || 60) * (still || 0.35)), true); } catch (e) {} }
-    }).catch((e) => { NFT_CACHE[variant] = null; if (!dead) setFailed(String((e && e.message) || e || "err").slice(0, 28)); });
+    }).catch((e) => { NFT_CACHE[variant] = null; if (!dead) setFailed(String((e && e.message) || e || "err").slice(0, 90)); });
     return () => { dead = true; try { anim && anim.destroy(); } catch (e) {} };
   }, [variant, !!animated]);
   if (failed) return (typeof failed === "string" && /^(dog|bowl|horse|lamp)_/.test(variant)) ? <div style={{ position: "relative", ...style, display: "flex", alignItems: "center", justifyContent: "center" }}>{fallback}<span style={{ position: "absolute", left: 0, right: 0, bottom: 0, fontSize: 7, lineHeight: 1, textAlign: "center", color: "rgba(255,255,255,.55)", pointerEvents: "none" }}>{variant}: {failed}</span></div> : (fallback || null);
@@ -5073,7 +5092,7 @@ function EditProfileScreen({ profile, accent, onSave, onBack, onTriggerPhoto, ba
   );
 }
 
-function NotificationsScreen({ notif, onSave, onBack, accent }) {
+function NotificationsScreen({ notif, onSave, onBack, accent, pushCtl }) {
   const t = useT();
   const [messages, setMessages] = useState(notif.messages);
   const [groups, setGroups] = useState(notif.groups);
@@ -5114,6 +5133,18 @@ function NotificationsScreen({ notif, onSave, onBack, accent }) {
             </div>
           ))}
         </div>
+        {pushCtl && (
+          <React.Fragment>
+            <p className="font-display px-4 pb-1 pt-5 text-[11px] uppercase tracking-wide text-slate-600">Когда приложение закрыто</p>
+            <div className="border-t border-b border-slate-800">
+              <div className="w-full flex items-center gap-3 px-4 py-3">
+                <span className="flex-1 text-sm text-slate-200">Уведомлять о новых сообщениях</span>
+                <Switch checked={pushCtl.on} onChange={(v) => pushCtl.toggle(v)} accent={accent} disabled={!pushCtl.supported || pushCtl.busy} />
+              </div>
+            </div>
+            <p className="text-slate-600 text-xs px-4 pt-3">{pushCtl.supported ? "Приходит уведомление «Новое сообщение» (текст не передаётся). Работает в Chrome и в приложении, добавленном на главный экран. Нужен вход в аккаунт и разрешение на уведомления." : "Этот браузер не поддерживает уведомления. В оболочке-WebView они не работают."}</p>
+          </React.Fragment>
+        )}
         <p className="text-slate-600 text-xs px-4 pt-3">{t("notifications.footer", "Настройки хранятся локально, только на этом устройстве.")}</p>
       </div>
     </div>
@@ -9019,6 +9050,8 @@ function AdminPanelScreen({ onGrantAll, onCloudPush, onCloudPull, onEconLoad, on
   const [grantGiftId, setGrantGiftId] = useState(GIFTS[0].id);
   const [nftOn, setNftOn] = useState(false);
   const [nftVariant, setNftVariant] = useState("original");
+  const [nftCollId, setNftCollId] = useState("trophy");
+  const [grantCount, setGrantCount] = useState("1");
   const [nftNum, setNftNum] = useState("");
   const [xuName, setXuName] = useState("");
   const [xuVal, setXuVal] = useState("");
@@ -9418,7 +9451,7 @@ function AdminPanelScreen({ onGrantAll, onCloudPush, onCloudPull, onEconLoad, on
 
             <p className="text-xs text-slate-500 uppercase tracking-wide mb-2">Выдать или забрать подарок — {selectedChatName}</p>
             <div className="flex items-center justify-between px-1 py-2 mb-1">
-              <span className="text-sm text-slate-200">NFT (Кубок с уникальным номером)</span>
+              <span className="text-sm text-slate-200">NFT (Кубок, Редо, Мороженое, Конь, Лампа…)</span>
               <Switch checked={nftOn} onChange={() => setNftOn(!nftOn)} accent={accent} />
             </div>
             {!nftOn ? (
@@ -9437,35 +9470,40 @@ function AdminPanelScreen({ onGrantAll, onCloudPush, onCloudPull, onEconLoad, on
               </div>
             ) : (
               <React.Fragment>
-                <div className="grid grid-cols-4 gap-2 mb-3">
-                  {NFT_VARIANTS.map((v) => (
-                    <button
-                      key={v.id}
-                      onClick={() => setNftVariant(v.id)}
-                      className={"aspect-square rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-colors " +
-                        (nftVariant === v.id ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40 hover:bg-slate-800")}
-                    >
-                      <span className="text-2xl">🏆</span>
-                      <span className="text-[10px] font-semibold" style={{ color: v.color }}>{v.name}</span>
-                    </button>
-                  ))}
+                <div className="grid grid-cols-5 gap-2 mb-3">
+                  {["trophy", ...NFT_COLL_IDS].map((cid) => { const cd = nftColl(cid).def; return (
+                    <button key={cid} onClick={() => { setNftCollId(cid); setNftVariant("original"); }}
+                      className={"rounded-xl py-2 flex flex-col items-center justify-center gap-0.5 border transition-colors " + (nftCollId === cid ? "border-cyan-500 bg-cyan-950/30" : "border-slate-800 bg-slate-900/40 hover:bg-slate-800")}>
+                      <span className="text-xl"><GiftIcon def={cd} px={28} /></span>
+                      <span className="text-[9px] text-slate-400 leading-tight text-center px-0.5">{cd.name}</span>
+                    </button>); })}
                 </div>
+                <select value={nftVariant} onChange={(e) => setNftVariant(e.target.value)} className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-3 py-3 text-sm outline-none mb-2">
+                  <option value="original">Original</option>
+                  <option value="__random">🎲 Случайная модель</option>
+                  {nftColl(nftCollId).all.filter((m) => m.id !== "original").map((m) => (<option key={m.id} value={m.id}>{m.name}</option>))}
+                </select>
                 <input value={nftNum} inputMode="numeric" onChange={(e) => setNftNum(e.target.value.replace(/\D/g, "").slice(0, 7))} placeholder="Номер NFT (пусто — по порядку)"
                   className="w-full bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-3 text-sm outline-none mb-2" />
               </React.Fragment>
             )}
+            <div className="flex items-center gap-2 mb-2">
+              <span className="text-sm text-slate-300 shrink-0">Сколько штук</span>
+              <input value={grantCount} inputMode="numeric" onChange={(e) => setGrantCount(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="1"
+                className="flex-1 bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm outline-none" />
+            </div>
             <button
-              onClick={() => onGrantGift(selectedChat, GIFTS.find((g) => g.id === grantGiftId), { nft: nftOn, num: Number(nftNum) || 0, variant: nftVariant })}
+              onClick={() => onGrantGift(selectedChat, GIFTS.find((g) => g.id === grantGiftId), { nft: nftOn, coll: nftCollId, num: Number(nftNum) || 0, variant: nftVariant, count: Math.max(1, Math.min(100, Number(grantCount) || 1)) })}
               className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium text-white transition-opacity hover:opacity-90"
               style={{ background: accentGradient(accent, 90) }}
             >
-              <IconGift className="w-4 h-4" /> Выдать «{nftOn ? "Кубок " + nftVariant : (GIFTS.find((g) => g.id === grantGiftId) || {}).name}»{nftOn ? " (NFT)" : ""} — {selectedChatName}
+              <IconGift className="w-4 h-4" /> Выдать «{nftOn ? nftColl(nftCollId).def.name + " " + (nftVariant === "__random" ? "🎲" : nftVariant) : (GIFTS.find((g) => g.id === grantGiftId) || {}).name}»{nftOn ? " (NFT)" : ""}{(Number(grantCount) || 1) > 1 ? " ×" + (Number(grantCount) || 1) : ""} — {selectedChatName}
             </button>
             <button
-              onClick={() => onTakeGift(selectedChat, GIFTS.find((g) => g.id === grantGiftId), nftOn, nftVariant)}
+              onClick={() => onTakeGift(selectedChat, GIFTS.find((g) => g.id === grantGiftId), nftOn, nftVariant === "__random" ? "" : nftVariant, nftCollId)}
               className="w-full mt-2 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium text-rose-300 border border-rose-900/60 hover:bg-rose-950/40 transition-colors"
             >
-              Забрать «{nftOn ? "Кубок " + nftVariant : (GIFTS.find((g) => g.id === grantGiftId) || {}).name}»{nftOn ? " (NFT)" : ""}
+              Забрать «{nftOn ? nftColl(nftCollId).def.name + " " + nftVariant : (GIFTS.find((g) => g.id === grantGiftId) || {}).name}»{nftOn ? " (NFT)" : ""}
             </button>
           </React.Fragment>
         )}
@@ -10914,8 +10952,8 @@ function App() {
     } catch (e) { showToast("Нет связи с сервером"); return null; }
   }
 
-  function handleTakeGift(chatId, base0, nft, variant) {
-    const base = nft ? NFT_TROPHY : base0;
+  function handleTakeGift(chatId, base0, nft, variant, coll) {
+    const base = nft ? nftColl(coll || "trophy").def : base0;
     if (!base) return;
     if (serverUrl && netSession && netSession.isOwner && chatId !== "me" && netUsers.some((u) => u.id === String(chatId))) {
       handleGrantRemote(chatId, { kind: "gift_take", giftId: base.id, nft: !!nft, variant: nft ? (variant || "") : "" }, "Забираем подарок");
@@ -10929,29 +10967,82 @@ function App() {
     showToast("Подарок забран");
   }
 
+  // ---- Push notifications while the app is closed (service worker /sw.js + Web Push) ----
+  const pushSupported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [pushOn, setPushOn] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushAsk, setPushAsk] = useState(false);
+  const closePushAsk = () => { setPushAsk(false); try { localStorage.setItem("novaPushAsked", "1"); } catch (e) {} };
+  useEffect(() => {
+    if (!pushSupported || !netSession) { setPushOn(false); return; }
+    let dead = false;
+    let tm = null;
+    navigator.serviceWorker.getRegistration("/").then((reg) => reg && reg.pushManager.getSubscription()).then((sub) => {
+      if (dead) return;
+      setPushOn(!!sub && Notification.permission === "granted");
+      let asked = false; try { asked = localStorage.getItem("novaPushAsked") === "1"; } catch (e) {}
+      if (!sub && Notification.permission === "default" && !asked) tm = setTimeout(() => { if (!dead) setPushAsk(true); }, 1500);   // first visit: offer notifications
+    }).catch(() => {});
+    return () => { dead = true; if (tm) clearTimeout(tm); };
+  }, [netSession && netSession.token]);
+  async function togglePush(want) {
+    if (!pushSupported || !netSession || pushBusy) return;
+    setPushBusy(true);
+    try {
+      if (!want) {
+        const reg = await navigator.serviceWorker.getRegistration("/");
+        const sub = reg && (await reg.pushManager.getSubscription());
+        if (sub) { try { await netApi(serverUrl, "/api/push/unsub", { token: netSession.token, endpoint: sub.endpoint }); } catch (e) {} await sub.unsubscribe(); }
+        setPushOn(false); showToast("Уведомления выключены");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") { showToast("Разрешение на уведомления не выдано"); return; }
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      const kr = await fetch(serverUrl + "/api/push/key").then((r) => r.json());
+      if (!kr || !kr.key) throw new Error("no key");
+      const raw = atob(kr.key.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((kr.key.length + 3) % 4));
+      const appKey = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+      const r = await netApi(serverUrl, "/api/push/sub", { token: netSession.token, endpoint: sub.endpoint });
+      if (r && r.error) throw new Error(r.error);
+      setPushOn(true); showToast("Уведомления включены");
+    } catch (e) {
+      showToast("Не удалось включить уведомления: " + String((e && e.message) || e).slice(0, 60));
+    } finally { setPushBusy(false); }
+  }
+
   function handleGrantGift(chatId, base0, opts) {
     const o = opts || {};
-    const base = o.nft ? NFT_TROPHY : base0;
-    if (!chatId || !base) return;
+    const cid = o.coll || "trophy";
+    const cdef = o.nft ? nftColl(cid).def : base0;
+    const count = Math.max(1, Math.min(100, Math.floor(Number(o.count) || 1)));
+    if (!chatId || !cdef) return;
+    const pickVar = () => (o.variant === "__random" ? rollNftModel(cid, true) : (o.variant || "original"));
     if (serverUrl && netSession && netSession.isOwner && chatId !== "me" && netUsers.some((u) => u.id === String(chatId))) {
-      const inst0 = o.nft ? mintTrophyNft(o.variant || "original", o.num || (giftSoldTotal(NFT_TROPHY, giftSold) + 1), { fromName: "NovaGram" }) : mintGiftInstance(base, 0, { fromName: "NovaGram" });
-      if (o.nft) setGiftSold((prev) => ({ ...prev, trophy: (prev.trophy || 0) + 1 }));
-      handleGrantRemote(chatId, { kind: "gift", gift: inst0 }, "Подарок выдан");
+      const start = o.num || (giftSoldTotal(cdef, giftSold) + 1);
+      const inst0 = o.nft ? mintNft(cid, pickVar(), start, { fromName: "NovaGram" }) : mintGiftInstance(cdef, 0, { fromName: "NovaGram" });
+      if (o.nft) setGiftSold((prev) => ({ ...prev, [cdef.id]: (prev[cdef.id] || 0) + count }));
+      handleGrantRemote(chatId, { kind: "gift", gift: inst0, count }, count > 1 ? "Выдано подарков: " + count : "Подарок выдан");
       return;
     }
-    const total = giftSoldTotal(base, giftSold);
-    if (base.supply && total >= base.supply) {
+    const total = giftSoldTotal(cdef, giftSold);
+    if (!o.nft && cdef.supply && total + count > cdef.supply) {
       showToast("Подарок распродан — выдать нельзя");
       return;
     }
-    const gift = o.nft ? mintTrophyNft(o.variant || "original", o.num || total + 1, { fromName: "NovaGram" }) : mintGiftInstance(base, total + 1, { fromName: "NovaGram" });
-    setGiftSold((prev) => ({ ...prev, [base.id]: (prev[base.id] || 0) + 1 }));
-    if (chatId !== "me") {
-      const newMsg = { id: Date.now(), mine: true, type: "gift", gift, time: nowLabel() };
-      setMessages((prev) => ({ ...prev, [chatId]: [...(prev[chatId] || []), newMsg] }));
+    const made = [];
+    for (let i = 0; i < count; i++) {
+      made.push(o.nft ? mintNft(cid, pickVar(), (o.num || total + 1) + i, { fromName: "NovaGram" }) : mintGiftInstance(cdef, total + 1 + i, { fromName: "NovaGram" }));
     }
-    addReceivedGift(chatId, gift);
-    showToast(`Подарок "${gift.name}" выдан — ` + chatNameFor(chatId));
+    setGiftSold((prev) => ({ ...prev, [cdef.id]: (prev[cdef.id] || 0) + count }));
+    if (chatId !== "me") {
+      setMessages((prev) => ({ ...prev, [chatId]: [...(prev[chatId] || []), ...made.map((gift, i) => ({ id: Date.now() + i, mine: true, type: "gift", gift, time: nowLabel() }))] }));
+    }
+    made.forEach((gift) => addReceivedGift(chatId, gift));
+    showToast(count > 1 ? "Выдано подарков: " + count + " — " + chatNameFor(chatId) : `Подарок "${made[0].name}" выдан — ` + chatNameFor(chatId));
   }
 
   // Spends the fictional ⭐ Stars balance to grant the "starVerified" badge —
@@ -11317,8 +11408,17 @@ function App() {
         />
       )}
 
+      {pushAsk && pushSupported && netSession && (
+        <div className="fixed left-3 right-3 bottom-4 z-[80] rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-4 flex flex-col gap-3">
+          <div className="text-sm text-slate-100"><b>Включить уведомления?</b><br /><span className="text-slate-400 text-xs">Будем сообщать о новых сообщениях, даже когда приложение закрыто. Отключить можно в Настройки → Уведомления и звуки.</span></div>
+          <div className="flex gap-2">
+            <button onClick={closePushAsk} className="flex-1 py-2.5 rounded-xl text-sm text-slate-300 bg-slate-800">Не сейчас</button>
+            <button onClick={() => { closePushAsk(); togglePush(true); }} className="flex-1 py-2.5 rounded-xl text-sm font-medium text-white" style={{ background: accentGradient(accent, 90) }}>Включить</button>
+          </div>
+        </div>
+      )}
       {screen === "notifications" && (
-        <NotificationsScreen notif={notifications} onSave={setNotifications} onBack={() => setScreen("settings")} accent={accent} />
+        <NotificationsScreen notif={notifications} onSave={setNotifications} onBack={() => setScreen("settings")} accent={accent} pushCtl={netSession ? { supported: pushSupported, on: pushOn, busy: pushBusy, toggle: togglePush } : null} />
       )}
       {screen === "privacy" && (
         <PrivacyScreen privacy={privacy} onSave={setPrivacy} onBack={() => setScreen("settings")} accent={accent} chats={chats} onOpenBlockedUsers={() => setScreen("blockedUsers")} />

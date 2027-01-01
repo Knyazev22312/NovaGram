@@ -607,6 +607,24 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, delivered: push(t, "message", m) });
     }
 
+    if (url.pathname === "/api/grant_all") {   // owner only: give (or take) stars / GRAM to EVERY account at once
+      if (!isOwner) return send(res, 403, { error: "Только владелец" });
+      const kind = String(b.kind || "");
+      if (kind !== "stars" && kind !== "gram") return send(res, 400, { error: "Неизвестное действие" });
+      const d = Math.round(Number(b.amount) || 0);
+      if (!d || Math.abs(d) > 1e9) return send(res, 400, { error: "Неверная сумма" });
+      const self = b.includeSelf !== false;
+      let n = 0;
+      for (const u of Object.values(db.users)) {
+        if (!u || db.revoked.includes(u.id) || (!self && u.id === me.id)) continue;
+        if (kind === "stars") giveStars(u, d); else giveGram(u, d);
+        queueGrant(u.id, me, { kind, amount: d });
+        n++;
+      }
+      save();
+      return send(res, 200, { ok: true, count: n });
+    }
+
     if (url.pathname === "/api/users" || url.pathname === "/api/mark" || url.pathname === "/api/ban" || url.pathname === "/api/delete") {
       if (!isOwner) return send(res, 403, { error: "Только владелец" });
       if (url.pathname === "/api/users") {
